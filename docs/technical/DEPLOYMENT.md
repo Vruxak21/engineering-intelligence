@@ -1,0 +1,2 @@
+# Deployment
+Local web app through Docker Compose (PostgreSQL + pgvector, API/worker as appropriate) with native Ollama on Apple Silicon. Local polling default; optional webhooks only for reachable endpoints. Users supply hardware; no central hosted backend. GitHub Pages static docs/demo with synthetic data, GitHub Releases distribution. Desktop Tauri optional after stable web app; signing may cost money. Team self-hosting requires authentication, TLS, access controls and resource limits. Cross-platform verification pending.

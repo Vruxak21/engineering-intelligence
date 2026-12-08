@@ -1,0 +1,12 @@
+{
+  "editor.formatOnSave": false,
+  "files.exclude": {
+    "**/.DS_Store": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/data": true,
+    "**/imports": true,
+    "**/recordings": true
+  }
+}

@@ -1,0 +1,2 @@
+# Current state
+Last updated: 2026-12-08. User reports development tools installed; not independently verified. Product direction and stack agreed. Setup files prepared; no application implementation, dependencies, database, test suite or benchmark yet. Project name, model hardware fit, exact dependency versions, licensing review and visual identity pending. Next: verify setup and approve bootstrap plan. Do not treat roadmap items as completed.

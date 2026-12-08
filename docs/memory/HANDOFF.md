@@ -1,0 +1,2 @@
+# Handoff
+Active task: SETUP-001. Current stage: setup verification. Approved direction: local-first free open-source project, shared Copilot/Codex workflow. No app code changed. Last verification: archive structure checked by creator; local workspace checks not run on user's machine. Next action: user verifies setup; await explicit approval before generating implementation plan. See STATE.md and CURRENT_TASK.md. Update this file after each approved stage with commands/results, changed files, blockers, next gate and relevant commit (if any).

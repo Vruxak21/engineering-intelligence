@@ -1,0 +1,2 @@
+# Vision
+Build a free, open-source engineering intelligence platform connecting source code, history, requirements, meetings, documentation and decisions for humans and AI agents. Reduce search friction, stale knowledge and context switching. Primary audience: developers and small engineering teams. Success is real adoption and measured usefulness, not revenue. No mandatory subscription or paid provider. User-owned compute and storage; public static demo/docs rather than centralized inference.

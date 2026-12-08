@@ -1,0 +1,11 @@
+# Task plan
+- Task ID / objective / requirements:
+- In scope / out of scope:
+- Current evidence and relevant ADRs:
+- Alternatives / chosen approach:
+- Files and data/API changes:
+- Security, privacy, resource and license risks:
+- Acceptance criteria:
+- Tests and rollback:
+- Open questions:
+- Approval: pending
