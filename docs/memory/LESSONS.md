@@ -14,3 +14,7 @@ For Next App Router, serve both framework icon metadata and an explicit local le
 ## 8 December 2026 — BOOT-001 publication reconciliation
 
 Reconcile SETUP-001 and INFRA-001 in the task ledger without marking BOOT-001 complete before merge and synchronization. Preserve historical reports and record actual immutable implementation and merge identifiers only after they exist.
+
+## 8 December 2026 — BOOT-001 published verification
+
+A fresh clone of the published task revision passed 30 tests, frozen installation, quality checks and all builds. Final task closure is evidence-based: preserve the implementation commit, pull request and merge commit, and synchronize local and remote main before marking the task complete.
