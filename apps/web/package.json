@@ -1,0 +1,24 @@
+{
+  "name": "@local/web",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "node ../../scripts/web.mjs dev",
+    "build": "node ../../scripts/web.mjs build",
+    "start": "node ../../scripts/web.mjs start",
+    "typecheck": "node ../../scripts/web.mjs typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "tailwindcss": "4.3.5",
+    "@tailwindcss/postcss": "4.3.5",
+    "postcss": "8.5.34",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0"
+  }
+}

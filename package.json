@@ -1,0 +1,32 @@
+{
+  "name": "engineering-intelligence",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter './apps/*' run dev",
+    "build": "pnpm -r --filter './apps/*' run build",
+    "typecheck": "tsc --noEmit -p tsconfig.tools.json && pnpm -r --filter './apps/*' run typecheck",
+    "lint": "eslint apps scripts tests *.mjs *.ts --max-warnings 0",
+    "format:check": "prettier --check apps scripts/*.mjs tests *.json *.mjs *.ts pnpm-workspace.yaml",
+    "test": "vitest run",
+    "dev:web": "pnpm --filter @local/web run dev",
+    "start:web": "pnpm --filter @local/web run start",
+    "dev:api": "pnpm --filter @local/api run dev",
+    "start:api": "pnpm --filter @local/api run start",
+    "dev:worker": "pnpm --filter @local/worker run dev",
+    "start:worker": "pnpm --filter @local/worker run start"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "eslint": "10.16.0",
+    "typescript-eslint": "8.74.0",
+    "prettier": "3.10.2",
+    "vitest": "4.1.12",
+    "@types/node": "24.19.4"
+  }
+}

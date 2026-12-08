@@ -1,0 +1,16 @@
+{
+  "name": "@local/api",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "node ../../scripts/api.mjs",
+    "build": "tsc -p tsconfig.json",
+    "start": "node --env-file-if-exists=../../.env dist/main.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fastify": "5.12.8",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,10 @@
+node_modules
+**/.next
+**/dist
+**/next-env.d.ts
+pnpm-lock.yaml
+.agents
+.github/agents
+docs
+tasks
+templates
