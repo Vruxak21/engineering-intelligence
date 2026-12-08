@@ -1,8 +1,7 @@
 # Backlog
 | ID | Task | Status |
 |---|---|---|
-| SETUP-001 | Verify AI foundation | Awaiting verification |
-| BOOT-001 | Plan monorepo, versions, lint/test scripts and local Compose | Not approved |
+| INFRA-001 | Local infrastructure and database foundation | Pending |
 | ING-001 | Public repository import vertical slice | Planned |
 | ING-002 | Private repository and ZIP import | Planned |
 | IDX-001 | Parsing and revision-aware indexing | Planned |
