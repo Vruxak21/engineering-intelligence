@@ -8,9 +8,10 @@
   },
   "packageManager": "pnpm@12.26.0",
   "scripts": {
+    "postinstall": "pnpm db:generate",
     "dev": "pnpm -r --parallel --filter './apps/*' run dev",
-    "build": "pnpm -r --filter './apps/*' run build",
-    "typecheck": "tsc --noEmit -p tsconfig.tools.json && pnpm -r --filter './apps/*' run typecheck",
+    "build": "pnpm db:generate && pnpm -r --filter './apps/*' run build",
+    "typecheck": "pnpm db:generate && tsc --noEmit -p tsconfig.tools.json && pnpm -r --filter './apps/*' run typecheck",
     "lint": "eslint apps scripts tests *.mjs *.ts --max-warnings 0",
     "format:check": "prettier --check apps scripts/*.mjs tests *.json *.mjs *.ts pnpm-workspace.yaml",
     "test": "vitest run",
@@ -19,14 +20,30 @@
     "dev:api": "pnpm --filter @local/api run dev",
     "start:api": "pnpm --filter @local/api run start",
     "dev:worker": "pnpm --filter @local/worker run dev",
-    "start:worker": "pnpm --filter @local/worker run start"
+    "start:worker": "pnpm --filter @local/worker run start",
+    "infra:up": "node scripts/infra.mjs up",
+    "infra:down": "node scripts/infra.mjs down",
+    "infra:status": "node scripts/infra.mjs status",
+    "infra:logs": "node scripts/infra.mjs logs",
+    "db:generate": "pnpm --filter @local/database run generate",
+    "db:migrate:dev": "pnpm --filter @local/database run migrate:dev",
+    "db:migrate:deploy": "pnpm --filter @local/database run migrate:deploy",
+    "infra:smoke": "node scripts/infra.mjs smoke",
+    "test:integration": "node scripts/infra.mjs integration",
+    "infra:backup": "node scripts/infra.mjs backup",
+    "infra:restore:test": "node scripts/infra.mjs restore-test"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
+    "@local/config": "workspace:*",
+    "@local/database": "workspace:*",
+    "@local/ollama": "workspace:*",
+    "@local/queue": "workspace:*",
+    "@local/storage": "workspace:*",
+    "@types/node": "24.19.4",
     "eslint": "10.16.0",
-    "typescript-eslint": "8.74.0",
     "prettier": "3.10.2",
-    "vitest": "4.1.12",
-    "@types/node": "24.19.4"
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "4.1.12"
   }
 }

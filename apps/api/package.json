@@ -6,10 +6,15 @@
   "scripts": {
     "dev": "node ../../scripts/api.mjs",
     "build": "tsc -p tsconfig.json",
-    "start": "node --env-file-if-exists=../../.env dist/main.js",
+    "start": "node --env-file-if-exists=../../.local/infra.env --env-file-if-exists=../../.env dist/main.js",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@local/config": "workspace:*",
+    "@local/database": "workspace:*",
+    "@local/ollama": "workspace:*",
+    "@local/queue": "workspace:*",
+    "@local/storage": "workspace:*",
     "fastify": "5.12.8",
     "zod": "4.6.7"
   }

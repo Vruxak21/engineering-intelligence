@@ -1,5 +1,9 @@
 # Handoff
 
-Phase 01 · BOOT-001 is complete and merged. PR #1: https://github.com/Vruxak21/engineering-intelligence/pull/1. Implementation commit 7e107426471f8cc396aea1fa35d72d9add64f7cc; merge commit 775ae3230426d738e6b66dc004121fd77fad0047. 30/30 tests pass locally, in a clean source snapshot and in the published remote clone; typecheck, lint, format, setup, all builds, pnpm audit and source/history Gitleaks pass. Headless Chrome and HTTP smoke pass. Local main matches origin/main. SETUP-001 is complete. INFRA-001 is the next pending task; its implementation requires separate planning approval.
+Phase 02 · INFRA-001 is technically verified under Node `24.24.0` (`pnpm@12.26.0`) on `feat/infra-001-local-infrastructure`, baseline `006db321401b8fdf5b8bd422824a16471dd8a351`, awaiting authorized Git publication, fresh remote-clone verification, PR merge, and `main` sync.
 
-[Formal testing report](../reports/BOOT-001-testing.md) · [Independent review report](../reports/BOOT-001-review.md) · [Remediation report](../reports/BOOT-001-remediation.md)
+- Container & cutover: `compose.yaml` uses `engineering-intelligence/postgres-pgvector:17.12-1.0.0-alpine-hardened` (`infrastructure/postgres/Dockerfile`, 0 Critical/High/Medium/Low, 1 Windows-only Unknown `CVE-2026-39824`) on `ei_postgres_alpine_data`. Preserved rollback volume `engineering-intelligence_ei_postgres_data` and backup `.local/backups/trixie-cutover-2026-12-09.dump` remain intact.
+- Post-cutover checks under Node `24.24.0`: 48 unit/behavioral tests, 20 integration tests, 9 formal tests, 5 lifecycle-verification scenarios, `typecheck`, `lint`, `format:check`, `build`, `check_setup.py`, `pnpm audit`, `gitleaks git`, `infra:smoke`, and live `/health` + `/ready` (`200 ready`) all passed.
+- Next Phase 03 task (`UI-001` — Foundational UI, product identity and design system) remains planned and requires separate planning approval after INFRA-001 publication closes.
+
+[Completion report](../reports/INFRA-001-completion.md) · [Final hardening report](../reports/INFRA-001-final-hardening.md) · [Container security inventory](../reports/INFRA-001-container-security.md)

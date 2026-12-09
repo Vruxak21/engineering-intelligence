@@ -2,7 +2,7 @@
 
 Task / stage / date / revision:
 - Task: BOOT-001
-- Stage: Final documentation and publication readiness
+- Stage: Final documentation and publication complete
 - Date: 8 December 2026
 - Baseline: `44a61a0e4310d6a80f910ed4e3fa4d93c82309b3`
 - Branch: `feat/boot-001-monorepo`
@@ -10,7 +10,7 @@ Task / stage / date / revision:
 
 ## 1. Executive summary
 
-BOOT-001 implementation, formal verification, independent review and approved remediation are complete. The final acceptance matrix has 21 passing criteria, zero failed criteria, one blocked fresh remote-clone criterion and one not-run hosted CI criterion.
+BOOT-001 implementation, formal verification, independent review and approved remediation are complete. The final acceptance matrix has 22 passing criteria, zero failed criteria, zero blocked criteria and one not-run hosted CI criterion. Fresh remote-clone verification passed after task publication.
 
 This report records the actual implementation commit, pull request and merge commit below.
 
@@ -111,7 +111,7 @@ The published remote clone was BLOCKED only before publication and is now PASS.
 - Hosted Linux CI remains inactive.
 - macOS runtime verification does not verify Linux or Windows.
 - The license compatibility review remains pending.
-- The fresh remote clone must occur after task-branch publication.
+- Fresh remote-clone verification passed after task-branch publication.
 
 ## 14. Generated-file policy
 
@@ -148,5 +148,5 @@ INFRA-001 covers Docker Compose, PostgreSQL, pgvector, Prisma, pg-boss, persiste
 
 - Cross-platform runtime behavior is unverified.
 - Hosted CI is inactive.
-- Fresh remote clone verification is pending publication.
+- Fresh remote clone verification is complete.
 - License selection remains pending compatibility review.

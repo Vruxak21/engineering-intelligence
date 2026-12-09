@@ -1,7 +1,8 @@
 # Backlog
 | ID | Task | Status |
 |---|---|---|
-| INFRA-001 | Local infrastructure and database foundation | Pending |
+| INFRA-001 | Local infrastructure and database foundation | Verified; awaiting publication |
+| UI-001 | Foundational UI, product identity and design system | Planned |
 | ING-001 | Public repository import vertical slice | Planned |
 | ING-002 | Private repository and ZIP import | Planned |
 | IDX-001 | Parsing and revision-aware indexing | Planned |

@@ -9,5 +9,12 @@
     "checkJs": true,
     "types": ["node"]
   },
-  "include": ["tests", "scripts/*.mjs", "vitest.config.ts"]
+  "include": [
+    "tests",
+    "verification",
+    "scripts/*.mjs",
+    "vitest.config.ts",
+    "vitest.integration.config.ts",
+    "vitest.formal.config.ts"
+  ]
 }

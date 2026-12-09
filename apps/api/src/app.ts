@@ -1,6 +1,22 @@
 import Fastify from "fastify";
 
-export function createApp() {
+export type ReadinessResponse = {
+  status: "ready" | "degraded";
+  checks: {
+    database: "ready" | "unavailable";
+    pgvector: "ready" | "unavailable";
+    queue: "ready" | "unavailable";
+    storage: "ready" | "unavailable";
+    worker: "ready" | "unavailable";
+    ollama: "available" | "unavailable";
+    chatModel: "available" | "unavailable" | "unknown";
+    embeddingModel: "available" | "unavailable" | "unknown";
+  };
+};
+
+export function createApp(
+  options: { readiness?: () => Promise<ReadinessResponse> } = {},
+) {
   const app = Fastify();
   app.addSchema({
     $id: "liveness",
@@ -13,6 +29,74 @@ export function createApp() {
     "/health",
     { schema: { response: { 200: { $ref: "liveness#" } } } },
     async () => ({ status: "ok" }),
+  );
+  app.addSchema({
+    $id: "readiness",
+    type: "object",
+    required: ["status", "checks"],
+    additionalProperties: false,
+    properties: {
+      status: { type: "string", enum: ["ready", "degraded"] },
+      checks: {
+        type: "object",
+        required: [
+          "database",
+          "pgvector",
+          "queue",
+          "storage",
+          "worker",
+          "ollama",
+          "chatModel",
+          "embeddingModel",
+        ],
+        additionalProperties: false,
+        properties: {
+          database: { type: "string", enum: ["ready", "unavailable"] },
+          pgvector: { type: "string", enum: ["ready", "unavailable"] },
+          queue: { type: "string", enum: ["ready", "unavailable"] },
+          storage: { type: "string", enum: ["ready", "unavailable"] },
+          worker: { type: "string", enum: ["ready", "unavailable"] },
+          ollama: { type: "string", enum: ["available", "unavailable"] },
+          chatModel: {
+            type: "string",
+            enum: ["available", "unavailable", "unknown"],
+          },
+          embeddingModel: {
+            type: "string",
+            enum: ["available", "unavailable", "unknown"],
+          },
+        },
+      },
+    },
+  });
+  app.get(
+    "/ready",
+    {
+      schema: {
+        response: { 200: { $ref: "readiness#" }, 503: { $ref: "readiness#" } },
+      },
+    },
+    async (_request, reply) => {
+      if (!options.readiness) {
+        const degraded: ReadinessResponse = {
+          status: "degraded",
+          checks: {
+            database: "unavailable",
+            pgvector: "unavailable",
+            queue: "unavailable",
+            storage: "unavailable",
+            worker: "unavailable",
+            ollama: "unavailable",
+            chatModel: "unknown",
+            embeddingModel: "unknown",
+          },
+        };
+        return reply.code(503).send(degraded);
+      }
+      const readiness = await options.readiness();
+      const code = readiness.status === "ready" ? 200 : 503;
+      return reply.code(code).send(readiness);
+    },
   );
   return app;
 }
