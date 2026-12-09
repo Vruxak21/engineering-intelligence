@@ -2,6 +2,7 @@ node_modules/
 .next/
 dist/
 next-env.d.ts
+packages/database/generated/
 coverage/
 .turbo/
 .env

@@ -4,3 +4,8 @@ packages:
 strictPeerDependencies: true
 engineStrict: true
 minimumReleaseAgeStrict: true
+allowBuilds:
+  "@prisma/engines": true
+  prisma: false
+overrides:
+  effect: "3.22.1"

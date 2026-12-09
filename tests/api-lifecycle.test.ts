@@ -1,7 +1,11 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
-import { readFile, writeFile } from "node:fs/promises";
+import { createInterface } from "node:readline";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
@@ -150,4 +154,56 @@ it("pnpm dev:api starts hot reload and cleans up on SIGTERM", async () => {
   }
 
   expect(listeningCount).toBeGreaterThanOrEqual(2);
+});
+
+it("API readiness clears its deadline timer before SIGTERM shutdown", async () => {
+  const port = await freePort();
+  const dataDirectory = resolve(".local", `api-lifecycle-${randomUUID()}`);
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    API_PORT: String(port),
+    EI_DATA_DIR: dataDirectory,
+  };
+  delete childEnv.DATABASE_URL;
+  delete childEnv.QUEUE_DATABASE_URL;
+  const child = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("../apps/api/src/main.ts", import.meta.url))],
+    {
+      cwd: fileURLToPath(new URL("../", import.meta.url)),
+      env: childEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  const lines = createInterface({ input: child.stdout });
+  const exited = once(child, "exit");
+  const startupDeadline = setTimeout(() => child.kill("SIGKILL"), 5000);
+  try {
+    const [line] = await Promise.race([
+      once(lines, "line"),
+      exited.then(() => {
+        throw new Error("API exited before listening");
+      }),
+    ]);
+    expect(JSON.parse(line)).toMatchObject({
+      service: "api",
+      event: "listening",
+    });
+
+    const response = await fetch(`http://127.0.0.1:${port}/ready`);
+    expect(response.status).toBe(503);
+
+    const start = performance.now();
+    expect(child.kill("SIGTERM")).toBe(true);
+    expect(await exitWithin(child, 1500)).toEqual([0, null]);
+    expect(performance.now() - start).toBeLessThan(1500);
+  } finally {
+    clearTimeout(startupDeadline);
+    lines.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await exited;
+    }
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
 });

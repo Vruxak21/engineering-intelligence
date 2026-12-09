@@ -1,0 +1,24 @@
+{
+  "name": "@local/database",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "node --env-file-if-exists=../../.local/infra.env node_modules/prisma/build/index.js generate --config prisma7.config.ts",
+    "migrate:dev": "node --env-file-if-exists=../../.local/infra.env node_modules/prisma/build/index.js migrate dev --config prisma7.config.ts",
+    "migrate:deploy": "node --env-file-if-exists=../../.local/infra.env node_modules/prisma/build/index.js migrate deploy --config prisma7.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.15.6",
+    "prisma": "7.10.1"
+  }
+}

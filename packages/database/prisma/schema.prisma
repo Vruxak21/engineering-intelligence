@@ -1,0 +1,17 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["public", "infra"]
+}
+
+model InfrastructureHeartbeat {
+  instanceId      String   @id @map("instance_id")
+  lastHeartbeatAt DateTime @default(now()) @map("last_heartbeat_at") @db.Timestamptz(6)
+
+  @@map("worker_heartbeats")
+  @@schema("infra")
+}

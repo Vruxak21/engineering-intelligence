@@ -11,6 +11,15 @@ try {
     throw error;
 }
 
+try {
+  process.loadEnvFile(
+    fileURLToPath(new URL("../.local/infra.env", import.meta.url)),
+  );
+} catch (error) {
+  if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+    throw error;
+}
+
 const port = process.env.API_PORT ?? "3001";
 if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
   console.error("API_PORT must be a decimal integer between 1 and 65535");

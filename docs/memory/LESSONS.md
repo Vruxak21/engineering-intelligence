@@ -18,3 +18,11 @@ Reconcile SETUP-001 and INFRA-001 in the task ledger without marking BOOT-001 co
 ## 8 December 2026 — BOOT-001 published verification
 
 A fresh clone of the published task revision passed 30 tests, frozen installation, quality checks and all builds. Final task closure is evidence-based: preserve the implementation commit, pull request and merge commit, and synchronize local and remote main before marking the task complete.
+
+## 8 December 2026 — INFRA-001 PostgreSQL role initialization
+
+Prisma migrations require the migration role to have database `CONNECT`, `TEMP` and `CREATE` privileges plus schema ownership. With `createSchema: false` in pg-boss and `CREATE SCHEMA IF NOT EXISTS pgboss AUTHORIZATION :"queue_user"` in init SQL, `ei_queue` requires only database `CONNECT` and `TEMP` plus `pgboss` schema ownership rather than database `CREATE`. Forward migrations referencing default role names must guard `pg_roles` existence so custom-role deployments succeed.
+
+## 9 December 2026 — INFRA-001 Trixie-to-Alpine cutover & container hardening
+
+Rebuilding `tianon/gosu` `1.20` with Go `1.27.5` on `postgres:17-alpine` eliminates OS and Go-toolchain Critical/High/Medium/Low Trivy findings while preserving `pgvector` `1.0.0`. Because Debian Trixie (`glibc 2.41`) and Alpine (`musl`) differ in collation metadata, switching must use a distinct volume (`ei_postgres_alpine_data`) and filtered logical backup/restore rather than mounting the legacy glibc volume (`ei_postgres_data`) directly.

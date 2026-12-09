@@ -1,0 +1,46 @@
+name: engineering-intelligence
+
+services:
+  postgres:
+    image: engineering-intelligence/postgres-pgvector:17.12-1.0.0-alpine-hardened
+    build:
+      context: ./infrastructure/postgres
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-engineering_intelligence}
+      POSTGRES_USER: ${POSTGRES_USER:-ei_init}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-ei_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}
+      POSTGRES_MIGRATION_USER: ${POSTGRES_MIGRATION_USER:-ei_migrate}
+      POSTGRES_MIGRATION_PASSWORD: ${POSTGRES_MIGRATION_PASSWORD:?POSTGRES_MIGRATION_PASSWORD is required}
+      POSTGRES_QUEUE_USER: ${POSTGRES_QUEUE_USER:-ei_queue}
+      POSTGRES_QUEUE_PASSWORD: ${POSTGRES_QUEUE_PASSWORD:?POSTGRES_QUEUE_PASSWORD is required}
+      POSTGRES_SHADOW_DB: ${POSTGRES_SHADOW_DB:-engineering_intelligence_shadow}
+      TZ: UTC
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - ei_postgres_alpine_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - timezone=UTC
+      - -c
+      - max_connections=40
+    healthcheck:
+      test:
+        ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+volumes:
+  ei_postgres_alpine_data:

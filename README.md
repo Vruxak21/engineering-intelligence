@@ -4,21 +4,23 @@ Engineering Intelligence is an open-source, local-first project for connecting s
 
 ## Current implementation
 
-BOOT-001 provides a development foundation, not the complete product:
+BOOT-001 and INFRA-001 provide the local development and database foundation, not the complete product:
 
 - A Next.js App Router landing page.
-- A Fastify API with `GET /health`.
-- An independent Node.js worker process.
+- A Fastify API with `GET /health` and bounded `GET /ready`.
+- An independent Node.js worker process with `pg-boss` queue and PostgreSQL heartbeat support.
+- Containerized PostgreSQL 17.12 and pgvector 1.0.0 on Alpine Linux (`infrastructure/postgres/Dockerfile`) with separated roles and Prisma 7 migrations.
+- Contained local filesystem storage (`@local/storage`) and optional loopback Ollama adapter (`@local/ollama`).
 - A pnpm workspace with pinned runtime and dependency versions.
-- Local loopback defaults and root `.env` configuration.
-- Vitest lifecycle and environment regression coverage.
-- No database, repository ingestion, authentication, AI provider, MCP server or paid service.
+- Local loopback defaults, `.env.example`, and `.local/` isolation.
+- Vitest unit, behavioral, formal, and isolated Docker integration coverage.
+- No repository ingestion, parsing, indexing, authentication, AI chat, MCP server, or paid service.
 
 The full product direction is described in [the vision](docs/product/VISION.md), [PRD](docs/product/PRD.md) and [roadmap](docs/product/ROADMAP.md). Do not treat those documents as implemented functionality.
 
 ## Prerequisites
 
-- Node.js 24.23.0 from `.node-version`.
+- Node.js 24.24.0 from `.node-version`.
 - pnpm 12.26.0.
 - macOS is currently the only runtime environment verified for BOOT-001.
 - Linux and Windows behavior remains unverified.
@@ -66,6 +68,23 @@ pnpm build
 python3 scripts/check_setup.py
 pnpm audit
 ```
+
+## Local infrastructure
+
+Infrastructure is optional for the web and liveness API but required for database-backed readiness:
+
+```sh
+pnpm infra:up
+pnpm infra:status
+pnpm infra:logs
+pnpm db:generate
+pnpm db:migrate:deploy
+pnpm infra:smoke
+pnpm test:integration
+pnpm infra:down
+```
+
+PostgreSQL and pgvector run only in Docker (built from `infrastructure/postgres/Dockerfile` on Alpine Linux with PostgreSQL 17.12 and pgvector 1.0.0) and publish on `127.0.0.1:5432` by default. Ollama remains native at `http://127.0.0.1:11434`. `GET /health` remains API liveness; `GET /ready` reports required database, pgvector, queue and storage readiness plus optional worker and Ollama capability.
 
 ## CI and release status
 

@@ -11,7 +11,7 @@ Optional after reviewing: commit the setup files yourself. Never commit secrets 
 
 ## Run the local workspace
 
-From the repository root, select the Node version in `.node-version` for this shell (with fnm, `fnm use`). Verify `node --version` returns v24.23.0 and `pnpm --version` returns 12.26.0. Use `pnpm install --frozen-lockfile` after checkout. Internet access is needed to populate an empty dependency store.
+From the repository root, select the Node version in `.node-version` for this shell (with fnm, `fnm use`). Verify `node --version` returns v24.24.0 and `pnpm --version` returns 12.26.0. Use `pnpm install --frozen-lockfile` after checkout. Internet access is needed to populate an empty dependency store.
 
 | Command                                                         | Purpose                                                                                                                                                          |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -31,5 +31,28 @@ The API development command uses Node watch mode behind a minimal launcher. Inva
 - If a development listener does not appear, inspect the startup JSON event and ensure no `.env` value conflicts with the shell environment.
 - Browser favicon requests are served locally through the Next icon and `/favicon.ico` route; no external icon asset is required.
 - Hosted CI is intentionally inactive; run root quality commands locally until activation is approved.
+
+## Infrastructure setup
+
+Docker Desktop or another Docker Engine must be running. `pnpm infra:up` builds/starts the project-owned Alpine PostgreSQL 17.12 / pgvector 1.0.0 container defined in `compose.yaml` and `infrastructure/postgres/Dockerfile` using the `ei_postgres_alpine_data` volume and generates `.local/infra.env` with 0600 permissions. It preserves the named volume on `pnpm infra:down`. Never mount a legacy Debian Trixie `ei_postgres_data` volume directly into Alpine; back up first with `pnpm infra:backup`, initialize `ei_postgres_alpine_data`, and restore via filtered `pg_restore` + `pnpm db:migrate:deploy` while keeping `ei_postgres_data` intact for rollback.
+
+```sh
+pnpm infra:up
+pnpm db:generate
+pnpm db:migrate:deploy
+pnpm infra:smoke
+pnpm test:integration
+pnpm infra:down
+```
+
+The development database is published only on `127.0.0.1:<POSTGRES_PORT>`. Application, migration and queue roles use separate credentials. The worker and API require `DATABASE_URL`, `MIGRATION_DATABASE_URL` and `QUEUE_DATABASE_URL` for infrastructure readiness.
+
+Create a backup with `pnpm infra:backup`. Restore a custom dump only into the isolated restore-test database:
+
+```sh
+pnpm infra:restore:test .local/backups/<backup-name>.dump
+```
+
+Never restore into the development database with the restore-test command. The test database is created and removed by the command.
 
 The GitHub Actions workflow is stored as `.github/workflows/quality.yml.disabled`. After the owner verifies free runner eligibility and approves activation, rename it to `quality.yml`. Its push and pull request triggers then take effect on GitHub. Local quality commands use the same tools.
