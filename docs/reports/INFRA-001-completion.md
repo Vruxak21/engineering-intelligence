@@ -2,11 +2,11 @@
 
 Task / stage / date / revision:
 - Task: INFRA-001
-- Stage: Final runtime update, database cutover, regression verification, and publication preparation
+- Stage: Final runtime update, database cutover, verification, publication, and Phase 03 handoff
 - Date: 9 December 2026
 - Baseline: `006db321401b8fdf5b8bd422824a16471dd8a351`
 - Branch: `feat/infra-001-local-infrastructure`
-- Status: Technically verified; awaiting Git publication, remote-clone verification, merge, and synchronization
+- Status: Complete and published (`main` synchronized at merge commit `9e9a6a089ac5423d42d515f9be479106aa124775`)
 
 ## 1. Executive summary
 
@@ -112,6 +112,7 @@ Executed under Node `24.24.0` and `pnpm@12.26.0`:
 - `pnpm exec vitest run --config vitest.formal.config.ts verification/formal-infra.test.ts`: **9 passed**.
 - `python3 verification/lifecycle-verification.py`: **5 passed** (`worker queue`, `worker heartbeat`, `worker database`, `api database optional`, `api database required`).
 - `pnpm install --frozen-lockfile`, `pnpm db:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm build`, `python3 scripts/check_setup.py` (`15 skills found; missing=[]; invalid=[]`), `pnpm audit` (`No known vulnerabilities found`), `gitleaks git --no-banner .` (`14 commits scanned`, `no leaks found`): **all exit 0**.
+- Fresh remote-clone verification (`https://github.com/Vruxak21/engineering-intelligence.git` at `9e01307df146bd6ef096a5d0e2c271bae5623368`): **PASS** (`Node 24.24.0`, `pnpm 12.26.0`, frozen install, `db:generate`, `typecheck`, `lint`, `format:check`, `48` unit, `build`, `check_setup.py`, `9` formal, `5` lifecycle scenarios, `20` integration tests, clean `git status`; reused local pnpm store and Docker cache).
 
 ## 16. Final runtime verification
 
@@ -132,7 +133,7 @@ Against the cutover Alpine development database under Node `24.24.0`:
 | F-001 through F-009 + lifecycle/readiness/isolation/storage/role contracts | PASS | No | 48 unit, 20 integration, 9 formal, 5 process scenarios, `infra:smoke` |
 | Independent review & post-review fixes | PASS | No | Read-only `research` review + final runtime/cutover/doc check |
 | Clean-source reproducibility | PASS | No | Local clean-source verification passed (`gitleaks`, 48 unit, 9 formal, 20 integration) |
-| Fresh remote-clone verification | NOT RUN | Yes (before merge) | Pending branch push; executes after push before PR merge |
+| Fresh remote-clone verification | PASS | Resolved | Cloned `9e01307df146bd6ef096a5d0e2c271bae5623368` from GitHub; all 48 unit, 9 formal, 5 process, 20 integration, and build/lint/typecheck checks passed |
 | Linux/AMD64 live host verification | NOT RUN | No (accepted) | Multi-arch base images pinned; local hardware is macOS ARM64 |
 | Hosted Linux CI | NOT RUN | No (accepted) | `.github/workflows/quality.yml.disabled` intentionally inactive |
 
@@ -155,16 +156,16 @@ Zero paid registries, scanners, hosted CI runners, cloud databases, or paid AI A
 - Task branch: `feat/infra-001-local-infrastructure`
 - Baseline commit: `006db321401b8fdf5b8bd422824a16471dd8a351`
 - Remote: `Vruxak21/engineering-intelligence` (default branch `main`)
-- Implementation commit: *Pending Git commit and push*
-- Pull request: *Pending*
-- Implementation merge commit: *Pending*
-- Fresh remote-clone verification: *Pending*
-- Local/remote `main` synchronization: *Pending*
+- Implementation commit: `9e01307df146bd6ef096a5d0e2c271bae5623368`
+- Pull request: [#3](https://github.com/Vruxak21/engineering-intelligence/pull/3) (squash-merged `2026-12-09T13:15:20Z`)
+- Implementation merge commit: `9e9a6a089ac5423d42d515f9be479106aa124775`
+- Fresh remote-clone verification: **PASS** (`9e01307df146bd6ef096a5d0e2c271bae5623368`)
+- Local/remote `main` synchronization: Complete (`9e9a6a089ac5423d42d515f9be479106aa124775` prior to this final documentation commit)
 
 ## 21. Publication readiness
 
-Pre-publication runtime, container, cutover, and quality gates are **PASS**. Ready to run the staged secret check, commit, push, verify fresh remote clone, open PR, merge, synchronize `main`, and record publication identifiers.
+**PUBLISHED AND SYNCHRONIZED.** All runtime, container, cutover, quality, fresh remote-clone, PR merge, and `main` synchronization checks succeeded.
 
 ## 22. Phase 03 handoff
 
-Next phase: **Foundational UI, Product Identity and Design System** (`UI-001`, pending separate planning approval). Available foundation: Next.js `16.5.1` + Tailwind, Fastify `5.12.8` API (`/health`, `/ready`), PostgreSQL `17.12` + `pgvector` `1.0.0` (`ei_postgres_alpine_data`), `pg-boss` `12.41.0` + worker, `LocalStorage`, loopback Ollama (`0.40.21`), Node `24.24.0` / `pnpm@12.26.0`, zero-cost local-first constraints, and documented limitations above.
+Next phase: **Foundational UI, Product Identity and Design System** (`UI-001`, pending separate planning approval). Available foundation on `main`: Next.js `16.5.1` + Tailwind, Fastify `5.12.8` API (`/health`, `/ready`), PostgreSQL `17.12` + `pgvector` `1.0.0` (`ei_postgres_alpine_data`, legacy `engineering-intelligence_ei_postgres_data` preserved for rollback), `pg-boss` `12.41.0` + worker, `LocalStorage`, loopback Ollama (`0.40.21`), Node `24.24.0` / `pnpm@12.26.0`, zero-cost local-first constraints, and documented limitations above.

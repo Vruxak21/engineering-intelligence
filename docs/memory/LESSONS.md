@@ -26,3 +26,7 @@ Prisma migrations require the migration role to have database `CONNECT`, `TEMP` 
 ## 9 December 2026 — INFRA-001 Trixie-to-Alpine cutover & container hardening
 
 Rebuilding `tianon/gosu` `1.20` with Go `1.27.5` on `postgres:17-alpine` eliminates OS and Go-toolchain Critical/High/Medium/Low Trivy findings while preserving `pgvector` `1.0.0`. Because Debian Trixie (`glibc 2.41`) and Alpine (`musl`) differ in collation metadata, switching must use a distinct volume (`ei_postgres_alpine_data`) and filtered logical backup/restore rather than mounting the legacy glibc volume (`ei_postgres_data`) directly.
+
+## 9 December 2026 — INFRA-001 published verification
+
+A fresh remote clone of `9e01307df146bd6ef096a5d0e2c271bae5623368` passed frozen install, Prisma generation, typecheck, lint, formatting, 48 unit/behavioral tests, builds, setup check, 9 formal tests, 5 lifecycle scenarios, and 20 isolated integration tests under Node `24.24.0` and `pnpm@12.26.0`. PR #3 squash-merged into `main` at `9e9a6a089ac5423d42d515f9be479106aa124775`.

@@ -1,9 +1,7 @@
-# INFRA-001 — Local infrastructure and database foundation
+# Current task — UI-001 (Phase 03, pending planning approval)
 
-INFRA-001 runtime security update (`Node 24.24.0`), hardened Alpine container cutover (`ei_postgres_alpine_data`, `ei_postgres_data` preserved for rollback), and full post-cutover regression verification are complete on `feat/infra-001-local-infrastructure`, baseline `006db321401b8fdf5b8bd422824a16471dd8a351`, awaiting Git publication, fresh remote-clone verification, PR merge, and `main` synchronization.
+No Phase 03 task is active yet. `INFRA-001` is complete and published on `main` (implementation `9e01307df146bd6ef096a5d0e2c271bae5623368`, PR [#3](https://github.com/Vruxak21/engineering-intelligence/pull/3), merge `9e9a6a089ac5423d42d515f9be479106aa124775`).
 
-- Hardened image `engineering-intelligence/postgres-pgvector:17.12-1.0.0-alpine-hardened` (`infrastructure/postgres/Dockerfile`) scans at 0 Critical, 0 High, 0 Medium, 0 Low, 1 Unknown (`CVE-2026-39824` Windows-only).
-- Post-cutover Node `24.24.0` suite passed: 48 unit/behavioral tests, 20 integration tests, 9 formal tests, 5 lifecycle-verification scenarios, `typecheck`, `lint`, `format:check`, `build`, `check_setup.py`, `pnpm audit`, `gitleaks git`, and live `infra:smoke` + `/health` + `/ready`.
-- Next planned Phase 03 task (pending separate planning approval): `UI-001` — Foundational UI, product identity and design system.
+Next planned task: **`UI-001` — Foundational UI, product identity and design system** (pending separate Phase 03 planning approval; do not install UI libraries, choose a final product name, or redesign the frontend without approval).
 
-[Completion report](../docs/reports/INFRA-001-completion.md) · [Final hardening report](../docs/reports/INFRA-001-final-hardening.md) · [Container security inventory](../docs/reports/INFRA-001-container-security.md)
+[INFRA-001 completion report](../docs/reports/INFRA-001-completion.md) · [Backlog](./BACKLOG.md) · [Completed ledger](./COMPLETED.md)
