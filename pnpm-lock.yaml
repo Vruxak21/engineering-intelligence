@@ -277,6 +277,9 @@ importers:
       '@local/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@local/ingestion':
+        specifier: workspace:*
+        version: link:../../packages/ingestion
       '@local/ollama':
         specifier: workspace:*
         version: link:../../packages/ollama
@@ -362,12 +365,18 @@ importers:
       '@local/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@local/ingestion':
+        specifier: workspace:*
+        version: link:../../packages/ingestion
       '@local/ollama':
         specifier: workspace:*
         version: link:../../packages/ollama
       '@local/queue':
         specifier: workspace:*
         version: link:../../packages/queue
+      '@local/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
 
   packages/config:
     dependencies:
@@ -393,6 +402,8 @@ importers:
       prisma:
         specifier: 7.9.1
         version: 7.9.1(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)
+
+  packages/ingestion: {}
 
   packages/ollama: {}
 

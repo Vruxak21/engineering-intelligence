@@ -182,9 +182,10 @@ export function SettingsView() {
       <Alert variant="neutral">
         <AlertTitle>Deferred configuration areas</AlertTitle>
         <AlertDescription>
-          Authentication accounts, workspace management, repository connections
-          and AI model selection controls are planned for upcoming releases and
-          are intentionally omitted until those backend modules exist.
+          Authentication accounts, workspace management and AI model selection
+          controls are planned for upcoming releases and are intentionally
+          omitted until those backend modules exist. Repository imports are
+          managed on the Repositories page.
         </AlertDescription>
       </Alert>
     </div>

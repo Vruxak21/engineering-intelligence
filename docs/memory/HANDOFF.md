@@ -1,5 +1,93 @@
 # Handoff
 
+**ING-001 review remediation complete and verified (18 December 2026). Stopped before publication approval.**
+
+- All 8 Medium review findings (A-1 to A-4, C-1 to C-4) and the approved Low findings (A-5, A-7, B-1 to B-7, C-5 to C-10) are resolved, with regression tests.
+- A fresh-context review of the corrections found 1 High (FR-1: non-UTF-8 path escaping retained 448 MiB for 8 MiB of paths; now 4.3 MiB) and 9 Low/Info items; all are fixed except Info items deferred to the backlog (ING-R-*).
+- New migration `20261218140000_ing_001_app_role_grants` (B-2), verified on upgrade from `main` with the default and a custom app role.
+- Results: unit 414 (+1 opt-in skip) ×3, UI 52, formal 9, Playwright 19 (+1 skip), integration 51/51 ×6, real-stack E2E ×3, fresh frozen copy (build, A/B/C ×3), audit clean, gitleaks only the known false positive.
+- **Owner action:** the existing development data directory needs its storage marker rewritten as version 2 (`SETUP.md`); until then the worker reports `marker_outdated` or `storage_not_empty` and imports are disabled.
+- Branch `feat/ing-001-public-repo-import`, uncommitted. Nothing committed, pushed or merged; Phase 05 and ING-002 not started.
+
+[Remediation report, section 8](../reports/ING-001-remediation.md) · [Review](../reports/ING-001-review.md)
+
+### Previous checkpoint (formal code review)
+
+**ING-001 formal code review complete (18 December 2026). Not ready for publication: 8 Medium findings need owner decisions. No Critical or High findings.**
+
+- All remediation verification is complete: real-stack E2E ×3 (`claimed` then `verified`), condition C ×3, upgrade from `main` with both migrations, and the publishable tree.
+- Medium findings:
+  - A-2: the process guard fails open for non-ASCII storage paths;
+  - A-3: an ambiguous publication commit failure deletes the published snapshot directory, and an unchanged re-import never repairs it;
+  - A-1: a restored or copied database keeps the same installation id;
+  - A-4: discovery memory is not bounded;
+  - C-1 to C-4: UI stale responses, hidden polling errors, and no live announcements.
+- 13 Low findings. Recommended before publication: A-1 to A-3 and C-1 to C-4; for A-4, fix it or lower `IMPORT_MAX_TREE_ENTRIES`.
+- Branch `feat/ing-001-public-repo-import`, uncommitted. Nothing committed, pushed or merged; Phase 05 and ING-002 not started.
+
+[Review](../reports/ING-001-review.md) · [Remediation report](../reports/ING-001-remediation.md)
+
+### Previous checkpoint (remediation)
+
+**ING-001 remediation complete in the working tree (18 December 2026). T-01 and F-01 to F-04 are resolved, with regression tests. Three Docker-dependent re-verifications are pending because the Docker daemon stopped. Formal code review not started.**
+
+**State:**
+
+- Branch `feat/ing-001-public-repo-import` from `main` at `70f5ab2835d5213b00ed643483c7fbb3f261a6f3`. Uncommitted; nothing staged, committed or pushed.
+- Patched Git 2.56.1 at `/opt/homebrew/bin/git`; `/usr/bin/git` 2.50.1 preserved. Set `GIT_BINARY=/opt/homebrew/bin/git` for real imports.
+- New migration `20261218130000_ing_001_storage_ownership` (`app.installation`). The owner's existing data directory will not be claimed automatically if it holds repository data: imports and cleanup stay disabled until the marker is written (`SETUP.md`, Repository storage ownership).
+
+**Fixes:**
+
+- T-01: `.gitignore` `/imports/`; `tests/publishable-tree.test.ts` guards against recurrence.
+- F-01: unknown body fields, unknown or repeated query parameters and bodies on GET or DELETE → 400 at Fastify and Next.js.
+- F-02: process-table guard (fresh snapshot per signal, Git only, non-Git blocks, fail closed) and a 15 s quiet period. Residual risk: PID recycling within one snapshot-to-signal gap.
+- F-03: storage marker bound to `app.installation`; no destructive step on unverified ownership; non-empty storage never claimed.
+- F-04: final counters flushed; received bytes from the pack files.
+- The raw SQL data layer and the other documented deviations are approved, subject to formal review.
+
+**Results:** typecheck, lint, format, unit 391 (+1 opt-in skip) ×3, UI 38, formal 9, Playwright 19 (+1 skip), integration 46/46 ×2 (run 1 failed and was fixed; run 4 was interrupted), fresh frozen install with build, A ×3 and B ×3, audit clean, gitleaks only a known false positive.
+
+**Pending (needs Docker):** real-stack E2E ×3, condition C ×3, the upgrade-from-`main` migration check with both migrations.
+
+[Remediation report](../reports/ING-001-remediation.md) · [Testing report](../reports/ING-001-testing.md) · [Implementation report](../reports/ING-001-implementation.md) · [ADR 0006](../decisions/0006-repository-import.md)
+
+### Previous checkpoint (formal testing)
+
+**ING-001 formal testing complete (18 December 2026). Not ready for publication: High finding T-01 is open. Awaiting owner decisions and approval for formal code review.**
+
+**State:**
+
+- Branch `feat/ing-001-public-repo-import` from `main` at `70f5ab2835d5213b00ed643483c7fbb3f261a6f3`. Uncommitted; nothing staged, committed or pushed.
+- Patched Git 2.56.1 is installed at `/opt/homebrew/bin/git` (Homebrew, owner-authorized). `/usr/bin/git` 2.50.1 is preserved. Set `GIT_BINARY=/opt/homebrew/bin/git` for real imports.
+
+**Results:**
+
+- Git advisory verified against official sources. The gate's version list is correct. The release date (2026-10-26) and the CVE-2026-111760 scope (not recursive-only) were corrected in the documents.
+- Migrations: additive from empty and from `main`; least-privilege grants; no Prisma drift.
+- Isolated pipeline (real PostgreSQL, pg-boss, patched Git): 44/44 ×4. Measured: cancel to Git exit ≤ 1,041 ms; retry; crash recovery; atomic publication; lease-blocked deletion.
+- Real browser E2E against PostgreSQL, API, worker, Git and GitHub ×3; live GitHub test ×3.
+- Unit 371 (+1 opt-in skip) ×12, including conditions A, B and C ×3 each in a fresh frozen install. UI 38, formal 9, Playwright 19 (+1 opt-in skip).
+- Audit clean; gitleaks only the known false positives; Trivy 0 vulnerabilities and 0 secrets.
+
+**Open findings:**
+
+- **T-01 (High):** the unanchored `.gitignore` rule `imports/` hides 3 import route handlers from Git. Proposed fix: anchor it as `/imports/`. Needs approval.
+- F-03 (Medium): orphan-storage sweep risk if `EI_DATA_DIR` is shared across databases.
+- F-01 (Low): unknown body fields are stripped, not rejected.
+- F-02 (Low): an orphaned Git process runs about 6 s after a worker SIGKILL.
+- F-04 (Low): final progress counters are not written for fast imports.
+
+**Fixed this stage:** test isolation in the integration config (`fileParallelism: false`). Test maintenance for the intended UI changes.
+
+[Testing report](../reports/ING-001-testing.md) · [Implementation report](../reports/ING-001-implementation.md) · [Plan](../reports/ING-001-plan.md) · [ADR 0006](../decisions/0006-repository-import.md)
+
+### Previous checkpoint (implementation)
+
+**ING-001 implementation complete in the working tree (18 December 2026).** All four plan corrections were implemented with regression tests. Deviations are listed in the implementation report (raw SQL instead of Prisma models, snapshot directories named by snapshot ID, derived repository status, and others).
+
+### Previous checkpoint
+
 **UI-001 complete and published (18 December 2026); Phase 03 complete.** Implementation `a2d319edb131e75269505663370a376f071502a5` on `feat/ui-001-design-system`, PR [#4](https://github.com/Vruxak21/engineering-intelligence/pull/4) squash-merged as `f291e6dfedc34e0cd947eebf80f75015b25ee47c`; local and remote `main` synchronized at that SHA. Fresh remote-clone verification of `a2d319e` passed (frozen install with policies, build, typecheck, lint, format, setup, audit, unit 119/119, UI 31/31, formal 9/9, Playwright 17/17; history secret scan: 13 commit-ID false positives only). Accepted limitation: manual assistive technology (A20). Phase 04 not started; needs planning approval.
 
 ### Previous checkpoint (publication readiness)

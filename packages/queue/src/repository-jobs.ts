@@ -1,0 +1,160 @@
+import { PgBoss } from "pg-boss";
+import { z } from "zod";
+
+/**
+ * pg-boss queues for repository import and deletion.
+ *
+ * pg-boss only delivers work; user-visible state lives in the `app` tables. Deliveries are
+ * idempotent (the import claim is a compare-and-set), so duplicate or retried jobs are
+ * harmless. The database attempt counter, not pg-boss, decides when an import gives up,
+ * so the pg-boss retry limit is deliberately higher than the import attempt limit.
+ */
+
+export const REPOSITORY_IMPORT_QUEUE = "repository.import";
+export const REPOSITORY_DELETE_QUEUE = "repository.delete";
+
+export const repositoryImportPayloadSchema = z.object({ importId: z.uuid() });
+export const repositoryDeletePayloadSchema = z.object({
+  repositoryId: z.uuid(),
+});
+
+export type RepositoryJobQueueOptions = {
+  connectionString: string;
+  importExpireSeconds: number;
+  maxPoolConnections?: number;
+  /** Producers (the API) only send jobs and do not run pg-boss maintenance. */
+  role: "producer" | "worker";
+};
+
+const IMPORT_RETRY = {
+  retryLimit: 10,
+  retryDelay: 30,
+  retryBackoff: true,
+  retryDelayMax: 600,
+} as const;
+const DELETE_RETRY = {
+  retryLimit: 20,
+  retryDelay: 15,
+  retryBackoff: true,
+  retryDelayMax: 300,
+} as const;
+
+export type RepositoryJobQueue = Awaited<
+  ReturnType<typeof createRepositoryJobQueue>
+>;
+
+export async function createRepositoryJobQueue(
+  options: RepositoryJobQueueOptions,
+) {
+  const boss = new PgBoss({
+    connectionString: options.connectionString,
+    schema: "pgboss",
+    createSchema: false,
+    max: options.maxPoolConnections ?? 3,
+    supervise: options.role === "worker",
+    schedule: false,
+  });
+  boss.on("error", () =>
+    console.error(
+      JSON.stringify({ service: "queue", event: "connection_error" }),
+    ),
+  );
+  const importQueueOptions = {
+    ...IMPORT_RETRY,
+    expireInSeconds: options.importExpireSeconds,
+    deleteAfterSeconds: 7 * 24 * 3600,
+  };
+  const deleteQueueOptions = {
+    ...DELETE_RETRY,
+    expireInSeconds: 600,
+    deleteAfterSeconds: 7 * 24 * 3600,
+  };
+  try {
+    await boss.start();
+    await boss.createQueue(REPOSITORY_IMPORT_QUEUE, importQueueOptions);
+    await boss.createQueue(REPOSITORY_DELETE_QUEUE, deleteQueueOptions);
+  } catch (error) {
+    await boss.stop().catch(() => undefined);
+    throw error;
+  }
+
+  async function sendImport(importId: string) {
+    const payload = repositoryImportPayloadSchema.parse({ importId });
+    const id = await boss.send(
+      REPOSITORY_IMPORT_QUEUE,
+      payload,
+      importQueueOptions,
+    );
+    if (!id) throw new Error("pg-boss did not accept the import job");
+    return id;
+  }
+
+  async function sendDelete(repositoryId: string) {
+    const payload = repositoryDeletePayloadSchema.parse({ repositoryId });
+    // A singleton key collapses repeated maintenance sends while one job is pending.
+    await boss.send(REPOSITORY_DELETE_QUEUE, payload, {
+      ...deleteQueueOptions,
+      singletonKey: repositoryId,
+    });
+  }
+
+  async function registerImportWorker(
+    concurrency: number,
+    handler: (importId: string) => Promise<void>,
+  ) {
+    return boss.work<{ importId: string }>(
+      REPOSITORY_IMPORT_QUEUE,
+      {
+        localConcurrency: concurrency,
+        batchSize: 1,
+        pollingIntervalSeconds: 2,
+      },
+      async (jobs) => {
+        for (const job of jobs) {
+          const parsed = repositoryImportPayloadSchema.safeParse(job.data);
+          if (!parsed.success) continue; // Malformed payloads are dropped, not retried.
+          await handler(parsed.data.importId);
+        }
+      },
+    );
+  }
+
+  async function registerDeleteWorker(
+    handler: (repositoryId: string) => Promise<void>,
+  ) {
+    return boss.work<{ repositoryId: string }>(
+      REPOSITORY_DELETE_QUEUE,
+      { localConcurrency: 1, batchSize: 1, pollingIntervalSeconds: 2 },
+      async (jobs) => {
+        for (const job of jobs) {
+          const parsed = repositoryDeletePayloadSchema.safeParse(job.data);
+          if (!parsed.success) continue;
+          await handler(parsed.data.repositoryId);
+        }
+      },
+    );
+  }
+
+  async function check() {
+    try {
+      await boss.getQueue(REPOSITORY_IMPORT_QUEUE);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function close() {
+    await boss.stop({ graceful: true, close: true, timeout: 3000 });
+  }
+
+  return {
+    boss,
+    sendImport,
+    sendDelete,
+    registerImportWorker,
+    registerDeleteWorker,
+    check,
+    close,
+  };
+}

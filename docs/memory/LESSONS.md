@@ -62,3 +62,38 @@ pnpm 12 checks the lockfile against `minimumReleaseAge` and `trustPolicy` before
 - `compose.yaml` pins `name: engineering-intelligence`; any isolated database in a copy must use an explicit `-p` project name or it reuses the owner's project and volumes.
 - `pnpm test:integration` needs a prior `pnpm build`; the compiled-worker cases fail with "Worker exited before readiness" otherwise.
 - Before pushing, check the active GitHub CLI account (`gh auth status`): git uses `gh auth git-credential`, and on this machine the active account may not be the repository owner. Switch only with owner approval and switch back afterwards.
+
+## 18 December 2026 — ING-001 implementation
+
+- Check the host toolchain against current security advisories before depending on it. Apple's bundled Git 2.50.1 predates the 2026-10-26 security fixes, so a version gate that only checked "≥ 2.50" would have accepted a vulnerable Git. Verify advisory details (dates, scope, patched versions) against official upstream sources: downstream articles misdated the release and understated CVE-2026-111760 as recursive-clone-only.
+- A bare clone keeps every blob of the commit. Excluding a file from analysis does not remove it from disk, so the storage itself must be treated as sensitive.
+- Escape display forms injectively. Escaping only invalid bytes as `\xNN` let a valid path containing the literal text `\xff` collide with a raw `0xff` byte; doubling backslashes in every display path fixes it. Real-Git fixtures built with `git mktree -z` caught this.
+- With an optional capture group after a lazy `.*?`, the group can match empty and silently never capture. Parse optional fields with a separate pattern, and test the captured value rather than only the main match.
+- Next.js augments `NodeJS.ProcessEnv` with a required `NODE_ENV`, so a shared package that passes a `Record<string, string>` env to `spawn` typechecks in Node configurations but fails in the web-tests configuration. Any shared code reachable from web test imports must typecheck under both.
+- Keep full test-run output in a file. One intermittent unit failure could not be identified because only a summary line was captured.
+- Verify publication contents, not just the working tree: build and test a fresh copy made from `git ls-files` plus untracked, non-ignored files. In ING-001 a pre-existing unanchored `.gitignore` rule (`imports/`) silently hid three new route handlers; every working-tree check passed. Anchor root-only ignore rules with a leading `/`.
+- Integration suites that share one isolated database must not run in parallel when any of them starts real workers: a worker consumes every queue it registers, including another suite's jobs.
+
+## 18 December 2026 — ING-001 remediation
+
+- Fastify's default Ajv `removeAdditional: true` turns `additionalProperties: false` into silent stripping. Set `removeAdditional: false` when unknown fields must be rejected, and give routes without a schema an explicit empty strict one.
+- Never signal a stored PID: re-read the process table and match the command line immediately before each signal, and fail closed when the table cannot be read. A Git child that outlives a killed worker keeps writing into its directory.
+- Bind destructive storage clean-up to a database identity (`app.installation` plus a marker), and never claim non-empty storage automatically. Use create-if-absent (`link()`), so concurrent claims cannot both win.
+- A new startup log line can break an existing "first line is ready" contract. Add log lines after `ready` rather than loosening the contract test.
+- Write the final progress counters explicitly; a 1 s heartbeat alone leaves fast jobs reporting zero.
+
+## 18 December 2026 — ING-001 formal review
+
+- Command-line matching against `ps` output is not byte-exact. Under `LC_ALL=C`, macOS `ps` vis-encodes non-ASCII bytes (`É` → `M-CM^I`), so a guard comparing raw paths silently reports "idle". Treat any path that `ps` cannot print verbatim as unknown.
+- A random id stored in the database is copied by every dump, restore and template copy. It identifies a lineage, not one live database, so binding storage to it cannot tell a restored copy apart.
+- Clean-up after an error must not assume the failed step had no effect: a `COMMIT` whose reply is lost may have succeeded. Re-read the state before deleting anything the transaction may have published.
+- Fresh-context reviewers given the code without the author's conclusions found defects in the controls the author had just added and documented. Review new safety controls independently before claiming their guarantees.
+
+## 18 December 2026 — ING-001 review remediation
+
+- V8 keeps a string built by appending one byte at a time as one node per append. Escaping 8 MiB of non-UTF-8 paths that way retained 448 MiB. Join the parts once, decode only what is displayed, and measure retained heap in a child process with `--expose-gc` rather than trusting estimates.
+- Storage ownership must survive database copies: bind the marker to the database OID and the cluster `system_identifier` as well as a stored id. Never delete directories the database does not reference. Rows are created before directories and removed after them, and a deletion must remove its own temporary data before its rows cascade away.
+- After an ambiguous `COMMIT` failure, a state read on another connection can still see the old state. Remove nothing; let a later locked sweep decide.
+- macOS `ps` escapes non-ASCII text under `LC_ALL=C`. A process match is only trustworthy after proving that the table shows the exact characters.
+- `pnpm db:migrate:deploy` loads the repository's `.local/infra.env`. For isolated databases, run Prisma directly under `env -i` with only the isolated URL.
+- A UI regression test counts only once it has been shown to fail with its fix removed.

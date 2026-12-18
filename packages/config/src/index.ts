@@ -128,3 +128,76 @@ export function requireDatabaseUrl(
     );
   return value;
 }
+
+const booleanFlag = z
+  .enum(["true", "false", "1", "0"])
+  .transform((value) => value === "true" || value === "1");
+
+function validProxyUrl(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    if (!url.hostname) return false;
+    if ((url.pathname && url.pathname !== "/") || url.search || url.hash)
+      return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Repository import settings (ING-001). Defaults are conservative for a single laptop.
+ * Ambient proxy variables (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY) are deliberately ignored:
+ * a proxy is used only when IMPORT_HTTPS_PROXY is set explicitly.
+ */
+export const importEnvSchema = z.object({
+  IMPORT_CLONE_TIMEOUT_MS: positiveInteger.max(3_600_000).default(600_000),
+  IMPORT_MAX_CLONE_BYTES: positiveInteger.default(2 * 1024 ** 3),
+  IMPORT_MIN_FREE_BYTES: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .default(5 * 1024 ** 3),
+  // Discovery memory grows with entries and path bytes (review A-4): about 1 KiB per entry
+  // plus the paths themselves, so both are bounded.
+  IMPORT_MAX_TREE_ENTRIES: positiveInteger.max(1_000_000).default(200_000),
+  IMPORT_MAX_TREE_PATH_BYTES: positiveInteger
+    .max(512 * 1024 ** 2)
+    .default(64 * 1024 ** 2),
+  IMPORT_MAX_FILE_BYTES: positiveInteger.max(64 * 1024 ** 2).default(1024 ** 2),
+  IMPORT_CONCURRENCY: positiveInteger.max(4).default(1),
+  IMPORT_MAX_ATTEMPTS: positiveInteger.max(10).default(3),
+  IMPORT_STALE_MS: positiveInteger.min(10_000).default(60_000),
+  IMPORT_PRUNE_GRACE_MS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .default(15 * 60_000),
+  IMPORT_MAINTENANCE_INTERVAL_MS: positiveInteger.min(5_000).default(60_000),
+  GIT_BINARY: z
+    .string()
+    .optional()
+    .refine((value) => value === undefined || value.startsWith("/"), {
+      message: "GIT_BINARY must be an absolute path",
+    }),
+  IMPORT_HTTPS_PROXY: z
+    .string()
+    .optional()
+    .refine((value) => value === undefined || validProxyUrl(value), {
+      message:
+        "IMPORT_HTTPS_PROXY must be an http(s) URL without a path, query or fragment",
+    }),
+  IMPORT_GITHUB_METADATA: booleanFlag.default(true),
+});
+
+export type ImportEnv = z.infer<typeof importEnvSchema>;
+
+export function importEnv(env: NodeJS.ProcessEnv): ImportEnv {
+  const cleaned: Record<string, string> = {};
+  for (const key of Object.keys(importEnvSchema.shape)) {
+    const value = env[key];
+    if (value !== undefined && value !== "") cleaned[key] = value;
+  }
+  return importEnvSchema.parse(cleaned);
+}

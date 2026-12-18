@@ -24,10 +24,11 @@ const AVAILABLE_NOW = [
   "Local-first workspace shell with light, dark and system appearance modes",
   "Live PostgreSQL, pgvector, background queue, storage and worker diagnostics",
   "Same-origin loopback status adapter with optional local AI visibility",
+  "Public GitHub repository import with local snapshots and file discovery",
 ] as const;
 
 const PLANNED_WORKFLOWS = [
-  "Repository connections and incremental local Git indexing",
+  "Incremental code indexing of imported repository snapshots",
   "Evidence-grounded Q&A linking code, commits, documentation and decisions",
   "Architecture trace, symbol exploration and engineering memory",
 ] as const;
@@ -65,10 +66,16 @@ export default function HomePage() {
       <EmptyState
         icon={<FolderGit2 className="h-5 w-5" aria-hidden="true" />}
         title="No repositories connected yet"
-        description="Repository connections are coming soon. Once local Git ingestion and indexing are enabled, connected codebases, revision histories and evidence-backed answers will be organized here."
+        description="Import a public GitHub repository to store a local snapshot and browse its files. Indexing and evidence-backed answers will build on these snapshots."
         actions={
           <>
             <Button asChild size="sm">
+              <Link href="/repositories">
+                <FolderGit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Import a repository</span>
+              </Link>
+            </Button>
+            <Button asChild variant="outline" size="sm">
               <Link href="/status">
                 <Activity className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Inspect system status</span>

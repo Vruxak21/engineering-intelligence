@@ -32,6 +32,21 @@ export type LocalStorage = {
   delete: (relativePath: string) => Promise<void>;
   temporaryDirectory: () => Promise<string>;
   cleanupTemporaryDirectory: (temporaryDirectory: string) => Promise<void>;
+  /** Absolute path of a contained directory (which may not exist yet). */
+  resolveDirectory: (relativePath: string) => Promise<string>;
+  /** Creates a contained directory and its parents with 0700 permissions. */
+  ensureDirectory: (relativePath: string) => Promise<string>;
+  /** Creates a new, empty contained directory; fails if it already exists. */
+  reserveDirectory: (relativePath: string) => Promise<string>;
+  /** Atomically renames one contained directory to another path that must not exist. */
+  promoteDirectory: (
+    fromRelativePath: string,
+    toRelativePath: string,
+  ) => Promise<string>;
+  /** Recursively removes a contained directory. Missing directories are not an error. */
+  removeDirectoryTree: (relativePath: string) => Promise<void>;
+  /** Names of non-symlink subdirectories of a contained directory ([] if missing). */
+  listSubdirectories: (relativePath: string) => Promise<string[]>;
 };
 
 function normalizeObjectPath(relativePath: string) {
@@ -238,7 +253,111 @@ export async function createLocalStorage(
     temporaryDirectories.delete(resolvedTemporary);
   }
 
+  async function containedDirectoryTarget(relativePath: string) {
+    const target = await assertContainedAndNoSymlinks(relativePath);
+    if (target === realRoot)
+      throw new Error(
+        "Directory operations on the storage root are not allowed",
+      );
+    return target;
+  }
+
+  async function resolveDirectory(relativePath: string) {
+    return containedDirectoryTarget(relativePath);
+  }
+
+  async function ensureDirectory(relativePath: string) {
+    const target = await containedDirectoryTarget(relativePath);
+    await mkdir(target, { recursive: true, mode: 0o700 });
+    // Re-check after creation: a symlink swapped in concurrently must not be trusted.
+    await assertContainedAndNoSymlinks(relativePath);
+    const stat = await lstat(target);
+    if (!stat.isDirectory()) throw new Error("Storage path is not a directory");
+    return target;
+  }
+
+  async function reserveDirectory(relativePath: string) {
+    const target = await containedDirectoryTarget(relativePath);
+    await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+    await assertContainedAndNoSymlinks(relativePath);
+    await mkdir(target, { recursive: false, mode: 0o700 });
+    return target;
+  }
+
+  async function promoteDirectory(
+    fromRelativePath: string,
+    toRelativePath: string,
+  ) {
+    const source = await containedDirectoryTarget(fromRelativePath);
+    const target = await containedDirectoryTarget(toRelativePath);
+    const stat = await lstat(source);
+    if (!stat.isDirectory())
+      throw new Error("Storage source is not a directory");
+    await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+    await assertContainedAndNoSymlinks(toRelativePath);
+    try {
+      await lstat(target);
+      throw new Error("Storage target directory already exists");
+    } catch (error) {
+      if (!(
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ))
+        throw error;
+    }
+    await rename(source, target);
+    return target;
+  }
+
+  async function removeDirectoryTree(relativePath: string) {
+    const target = await containedDirectoryTarget(relativePath);
+    let stat;
+    try {
+      stat = await lstat(target);
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )
+        return;
+      throw error;
+    }
+    if (!stat.isDirectory()) throw new Error("Storage path is not a directory");
+    // rm never follows symlinks inside the tree; it removes the links themselves.
+    await rm(target, { recursive: true, force: true });
+  }
+
+  async function listSubdirectories(relativePath: string) {
+    const directory = await containedDirectoryTarget(relativePath);
+    try {
+      const entries = await readdir(directory, { withFileTypes: true });
+      return entries
+        .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+        .map((entry) => entry.name)
+        .sort();
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )
+        return [];
+      throw error;
+    }
+  }
+
   return {
+    resolveDirectory,
+    ensureDirectory,
+    reserveDirectory,
+    promoteDirectory,
+    removeDirectoryTree,
+    listSubdirectories,
     root: realRoot,
     available,
     create,

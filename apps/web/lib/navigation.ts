@@ -1,5 +1,5 @@
 export interface PrimaryNavItem {
-  href: "/" | "/status" | "/settings";
+  href: "/" | "/repositories" | "/status" | "/settings";
   label: string;
   description: string;
 }
@@ -16,6 +16,11 @@ export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
     description: "Workspace orientation and connected scope",
   },
   {
+    href: "/repositories",
+    label: "Repositories",
+    description: "Import public GitHub repositories into projects",
+  },
+  {
     href: "/status",
     label: "System status",
     description: "Local infrastructure and optional AI readiness",
@@ -28,10 +33,6 @@ export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
 ] as const;
 
 export const PLANNED_CAPABILITIES: readonly PlannedCapabilityItem[] = [
-  {
-    label: "Repositories",
-    detail: "Connect and index local workspaces",
-  },
   {
     label: "Ask AI",
     detail: "Evidence-backed engineering answers",
@@ -62,8 +63,19 @@ export const PLANNED_CAPABILITIES: readonly PlannedCapabilityItem[] = [
   },
 ] as const;
 
+/** True when `pathname` is the item's page or one of its nested pages. */
+export function isNavItemActive(
+  href: PrimaryNavItem["href"],
+  pathname: string,
+) {
+  if (href === "/") return pathname === "/";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 export function getPageTitle(pathname: string): string {
-  const matched = PRIMARY_NAV_ITEMS.find((item) => item.href === pathname);
+  const matched = PRIMARY_NAV_ITEMS.find((item) =>
+    isNavItemActive(item.href, pathname),
+  );
   if (matched) return matched.label;
   return "Page not found";
 }

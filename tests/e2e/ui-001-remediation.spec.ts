@@ -9,6 +9,7 @@ import type {
   ReadinessChecks,
   SystemStatusSnapshot,
 } from "../../apps/web/lib/status-types";
+import { PLANNED_CAPABILITIES } from "../../apps/web/lib/navigation";
 import {
   convertColor,
   measureContrast,
@@ -307,7 +308,11 @@ test.describe("UI-001 Phase 03.6 remediation", () => {
         { name: "plannedNote", selector: "#desktop-planned-capabilities > p" },
       ];
       const after = await measure(page, spec);
-      expect(after.filter((r) => r.name === "planned")).toHaveLength(8);
+      // Every planned capability label is measured (ING-001 moved Repositories to the
+      // primary navigation, so the count follows the navigation source of truth).
+      expect(after.filter((r) => r.name === "planned")).toHaveLength(
+        PLANNED_CAPABILITIES.length,
+      );
       failures.push(...after.filter((r) => !r.pass));
       violations.push(...(await axeViolations(page, `expanded-${theme}`)));
       await shot(page, `06-desktop-coming-next-expanded-${theme}.png`);
@@ -362,7 +367,8 @@ test.describe("UI-001 Phase 03.6 remediation", () => {
           },
           {
             name: "primary action",
-            selector: 'main a[href="/status"].bg-primary',
+            // ING-001: the overview's primary action is now "Import a repository".
+            selector: 'main a[href="/repositories"].bg-primary',
           },
           {
             name: "secondary action",

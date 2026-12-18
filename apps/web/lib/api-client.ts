@@ -203,7 +203,7 @@ type EndpointResult =
     };
 
 /** Reads at most `limit` bytes, cancelling the stream as soon as the bound is exceeded. */
-async function readBoundedText(
+export async function readBoundedText(
   body: ReadableStream<Uint8Array>,
   declaredLength: string | null,
   limit: number,
