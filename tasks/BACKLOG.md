@@ -2,7 +2,7 @@
 | ID | Task | Status |
 |---|---|---|
 | INFRA-001 | Local infrastructure and database foundation | Complete ([PR #3](https://github.com/Vruxak21/engineering-intelligence/pull/3), merge `9e9a6a089ac5423d42d515f9be479106aa124775`) |
-| UI-001 | Foundational UI, product identity and design system | Implementation complete; awaiting formal browser/a11y testing & review |
+| UI-001 | Foundational UI, product identity and design system | Complete ([PR #4](https://github.com/Vruxak21/engineering-intelligence/pull/4), merge `f291e6dfedc34e0cd947eebf80f75015b25ee47c`) |
 | ING-001 | Public repository import vertical slice | Planned |
 | ING-002 | Private repository and ZIP import | Planned |
 | IDX-001 | Parsing and revision-aware indexing | Planned |
