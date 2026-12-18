@@ -61,3 +61,4 @@ pnpm 12 checks the lockfile against `minimumReleaseAge` and `trustPolicy` before
 - Check what a downgrade loses in the upstream changelog against actual project usage (`$transaction`, shadow database guard, Studio) and record the residual exposure.
 - `compose.yaml` pins `name: engineering-intelligence`; any isolated database in a copy must use an explicit `-p` project name or it reuses the owner's project and volumes.
 - `pnpm test:integration` needs a prior `pnpm build`; the compiled-worker cases fail with "Worker exited before readiness" otherwise.
+- Before pushing, check the active GitHub CLI account (`gh auth status`): git uses `gh auth git-credential`, and on this machine the active account may not be the repository owner. Switch only with owner approval and switch back afterwards.

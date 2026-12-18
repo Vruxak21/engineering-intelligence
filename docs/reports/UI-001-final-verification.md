@@ -471,3 +471,19 @@ Branch `feat/ui-001-design-system` at `834e031`; 53 uncommitted paths; nothing s
 - Prisma 7.9.1 lacks the 7.10.x code fixes listed in section 11; do not run `prisma studio`.
 - The network-denied build was not repeated on the final revision.
 - The scratch-area loss affects only the 14 December evidence history.
+
+## Publication record
+
+Recorded in the follow-up completion change, 18 December 2026.
+
+| Item | Value |
+|---|---|
+| Feature branch | `feat/ui-001-design-system` (kept on the remote) |
+| Implementation commit | `a2d319edb131e75269505663370a376f071502a5` |
+| Pull request | [#4](https://github.com/Vruxak21/engineering-intelligence/pull/4) |
+| Merge | Squash, `f291e6dfedc34e0cd947eebf80f75015b25ee47c` |
+| `main` synchronization | Local `main` = `origin/main` = `f291e6dfedc34e0cd947eebf80f75015b25ee47c`; tree identical to the implementation commit |
+| A36 staged scan | 169 named paths staged; `gitleaks git --staged`: 13 commit-ID false positives only; `git diff --cached --check` clean |
+| A36 fresh remote clone | Clone of the pushed branch at `a2d319e`: frozen install passes all policies (shared store), build, format, lint, typecheck, setup, audit, unit 119/119, UI 31/31, formal 9/9, Playwright 17/17 |
+| Branch protection / CI | None on `main`; hosted CI inactive by policy |
+| Authentication | First push was rejected (active GitHub CLI account lacked access); with the owner's approval the CLI was switched to the repository owner's account for publication and switched back afterwards |
