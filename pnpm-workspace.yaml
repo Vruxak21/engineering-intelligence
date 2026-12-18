@@ -9,3 +9,5 @@ allowBuilds:
   prisma: false
 overrides:
   effect: "3.22.1"
+  mysql2: "3.24.4"
+  deepmerge-ts: "8.0.2"

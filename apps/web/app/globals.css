@@ -1,10 +1,176 @@
 @import "tailwindcss";
 
-body {
-  font-family: system-ui, sans-serif;
-  background: #f8faf8;
-  color: #192c26;
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --font-sans-stack:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono-stack:
+    ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+
+  --background: oklch(0.985 0.002 250);
+  --foreground: oklch(0.18 0.015 255);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.18 0.015 255);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.18 0.015 255);
+  --primary: oklch(0.49 0.19 260);
+  --primary-foreground: oklch(0.985 0.002 250);
+  --primary-text: oklch(0.46 0.19 260);
+  --secondary: oklch(0.945 0.006 250);
+  --secondary-foreground: oklch(0.22 0.015 255);
+  --muted: oklch(0.952 0.004 250);
+  --muted-foreground: oklch(0.45 0.014 255);
+  --accent: oklch(0.935 0.02 258);
+  --accent-foreground: oklch(0.22 0.025 258);
+  --destructive: oklch(0.52 0.2 22);
+  --destructive-foreground: oklch(0.985 0.002 250);
+  --destructive-surface: oklch(0.96 0.022 22);
+  --destructive-text: oklch(0.44 0.19 22);
+  --border: oklch(0.895 0.006 250);
+  --input: oklch(0.65 0.01 250);
+  --ring: oklch(0.49 0.19 260);
+
+  --success: oklch(0.5 0.15 155);
+  --success-surface: oklch(0.96 0.025 155);
+  --success-foreground: oklch(0.39 0.13 155);
+  --warning: oklch(0.58 0.16 70);
+  --warning-surface: oklch(0.96 0.03 75);
+  --warning-foreground: oklch(0.42 0.13 65);
+  --info: oklch(0.51 0.15 245);
+  --info-surface: oklch(0.96 0.022 245);
+  --info-foreground: oklch(0.4 0.14 245);
+  --offline: oklch(0.5 0.012 255);
+  --offline-surface: oklch(0.945 0.005 250);
+  --offline-foreground: oklch(0.42 0.012 255);
+
+  --sidebar: oklch(0.968 0.003 250);
+  --sidebar-foreground: oklch(0.2 0.015 255);
+  --sidebar-border: oklch(0.895 0.006 250);
+  --sidebar-accent: oklch(0.935 0.02 258);
+  --sidebar-accent-foreground: oklch(0.22 0.03 260);
 }
-p {
-  color: #41544c;
+
+.dark {
+  --background: oklch(0.145 0.012 255);
+  --foreground: oklch(0.94 0.004 250);
+  --card: oklch(0.18 0.013 255);
+  --card-foreground: oklch(0.94 0.004 250);
+  --popover: oklch(0.2 0.014 255);
+  --popover-foreground: oklch(0.94 0.004 250);
+  --primary: oklch(0.54 0.19 260);
+  --primary-foreground: oklch(0.985 0.002 250);
+  --primary-text: oklch(0.73 0.15 260);
+  --secondary: oklch(0.23 0.014 255);
+  --secondary-foreground: oklch(0.92 0.005 250);
+  --muted: oklch(0.225 0.013 255);
+  --muted-foreground: oklch(0.71 0.012 255);
+  --accent: oklch(0.25 0.025 258);
+  --accent-foreground: oklch(0.94 0.006 250);
+  --destructive: oklch(0.54 0.2 22);
+  --destructive-foreground: oklch(0.985 0.002 250);
+  --destructive-surface: oklch(0.24 0.045 22);
+  --destructive-text: oklch(0.82 0.13 22);
+  --border: oklch(0.28 0.012 255);
+  --input: oklch(0.52 0.013 255);
+  --ring: oklch(0.68 0.17 260);
+
+  --success: oklch(0.69 0.15 155);
+  --success-surface: oklch(0.23 0.04 155);
+  --success-foreground: oklch(0.83 0.13 155);
+  --warning: oklch(0.76 0.15 75);
+  --warning-surface: oklch(0.24 0.04 75);
+  --warning-foreground: oklch(0.85 0.13 75);
+  --info: oklch(0.69 0.15 240);
+  --info-surface: oklch(0.23 0.04 245);
+  --info-foreground: oklch(0.83 0.13 245);
+  --offline: oklch(0.65 0.01 255);
+  --offline-surface: oklch(0.23 0.012 255);
+  --offline-foreground: oklch(0.78 0.01 255);
+
+  --sidebar: oklch(0.125 0.011 255);
+  --sidebar-foreground: oklch(0.93 0.005 250);
+  --sidebar-border: oklch(0.26 0.011 255);
+  --sidebar-accent: oklch(0.24 0.025 258);
+  --sidebar-accent-foreground: oklch(0.95 0.005 250);
+}
+
+@theme inline {
+  --font-sans: var(--font-sans-stack);
+  --font-mono: var(--font-mono-stack);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-text: var(--primary-text);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-surface: var(--destructive-surface);
+  --color-destructive-text: var(--destructive-text);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-success: var(--success);
+  --color-success-surface: var(--success-surface);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-surface: var(--warning-surface);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-surface: var(--info-surface);
+  --color-info-foreground: var(--info-foreground);
+  --color-offline: var(--offline);
+  --color-offline-surface: var(--offline-surface);
+  --color-offline-foreground: var(--offline-foreground);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    color-scheme: light dark;
+  }
+
+  body {
+    @apply bg-background font-sans text-sm text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

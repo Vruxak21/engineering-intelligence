@@ -17,9 +17,9 @@
 
 No mandatory paid API, hosting, vector DB or subscription. Pin compatible versions after reviewing official docs. Models depend on RAM, performance and license. Existing hardware, electricity, disk and internet are not free resources. Optional BYOK costs belong to user and require opt-in.
 
-## Pinned foundation versions (BOOT-001 / INFRA-001)
+## Pinned foundation versions (BOOT-001 / INFRA-001 / UI-001)
 
 - Runtime and package manager: Node.js `24.24.0` (`.node-version`, engine `>=24 <25`), pnpm `12.26.0` (`packageManager`), TypeScript `5.9.3`.
-- Web and API: Next.js `16.5.1`, React `19.3.1`, Fastify `5.12.8`, Zod `4.6.7`.
-- Database and queue: PostgreSQL `17.12` on Alpine Linux `3.25.0` (`infrastructure/postgres/Dockerfile`), `pgvector` `1.0.0`, Prisma / `@prisma/adapter-pg` `7.10.1`, `pg` `8.23.1`, `pg-boss` `12.41.0` (`effect` override `3.22.1`).
-- Testing and quality: Vitest `4.1.12`, ESLint `10.16.0`, Prettier `3.10.2`.
+- Web and API: Next.js `16.5.1`, React `19.3.1`, Tailwind CSS `4.3.5`, `clsx` `2.1.1`, `tailwind-merge` `3.7.3`, `class-variance-authority` `0.7.1`, `lucide-react` `1.85.0`, `next-themes` `0.4.6`, scoped `@radix-ui/react-{dialog,dropdown-menu,separator,slot,tooltip}`, Fastify `5.12.8`, Zod `4.6.7`.
+- Database and queue: PostgreSQL `17.12` on Alpine Linux `3.25.0` (`infrastructure/postgres/Dockerfile`), `pgvector` `1.0.0`, Prisma / `@prisma/client` / `@prisma/adapter-pg` `7.9.1` (7.10.1 was replaced because its CLI failed the trust policy; see [the resolution](../reports/UI-001-prisma-trust-recommendation.md)), `pg` `8.23.1`, `pg-boss` `12.41.0` (overrides: `effect` `3.22.1`, `mysql2` `3.24.4`, `deepmerge-ts` `8.0.2`).
+- Testing and quality: Vitest `4.1.12`, `@testing-library/react` `16.3.3`, `@testing-library/dom` `10.4.2`, `@testing-library/jest-dom` `6.9.1`, `jsdom` `31.0.1`, `@playwright/test` `1.65.2`, `@axe-core/playwright` `4.14.1`, ESLint `10.16.0`, Prettier `3.10.2`.

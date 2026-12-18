@@ -7,7 +7,7 @@
 5. Keep terminal approval prompts enabled; disable blanket auto-approval. Use restricted/workspace-only permissions where offered. No MCP servers required for initial setup. Do not share private imported code with external coding providers without authorization.
 6. Follow the stage approvals in AGENTS.md when changing the project.
 
-Optional after reviewing: commit the setup files yourself. Never commit secrets or user-imported data. Choose a project name and finalize a compatible license before public release.
+Optional after reviewing: commit the setup files yourself. Never commit secrets or user-imported data. The approved working product identity in the UI is **Revfolio** ("Understand the code. Discover the why."); finalize a compatible license before public release.
 
 ## Run the local workspace
 
@@ -19,7 +19,7 @@ From the repository root, select the Node version in `.node-version` for this sh
 | `pnpm dev:web`, `pnpm dev:api`, `pnpm dev:worker`               | Start one process. The web page is at http://127.0.0.1:3000/ and GET http://127.0.0.1:3001/health returns {"status":"ok"}. The worker prints a JSON ready event. |
 | `pnpm build`                                                    | Build the frontend and compile both Node services.                                                                                                               |
 | `pnpm start:web`, `pnpm start:api`, `pnpm start:worker`         | Start each production build in its own terminal.                                                                                                                 |
-| `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` | Check types, lint, formatting and automated tests, respectively.                                                                                                 |
+| `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm test:ui`, `pnpm test:e2e` | Check types, lint, formatting, Node/API tests, React UI component tests and Playwright browser/accessibility tests, respectively. |
 
 The defaults work without an environment file. For overrides, copy .env.example to .env at the repository root and edit WEB_PORT or API_PORT. Use an unused port from 1 through 65535. Shell values take precedence. The worker has no listening port. The frontend launcher disables Next telemetry.
 
@@ -30,6 +30,9 @@ The API development command uses Node watch mode behind a minimal launcher. Inva
 - If `pnpm dev:api` exits nonzero, verify `API_PORT` is a decimal integer from 1 through 65535 and that the selected port is not owned by another process.
 - If a development listener does not appear, inspect the startup JSON event and ensure no `.env` value conflicts with the shell environment.
 - Browser favicon requests are served locally through the Next icon and `/favicon.ico` route; no external icon asset is required.
+- The web UI queries `/api/system/status` over same-origin HTTP; that Next.js route validates `API_PORT` / optional `API_ORIGIN` strictly for loopback destinations before probing local Fastify `/health` and `/ready`.
+- Core readiness requires PostgreSQL, pgvector, queue and storage only. A missing worker heartbeat shows "Core ready · Worker inactive"; offline Ollama shows "Core ready · AI offline". A status older than 60 s is shown as last-known until a refresh succeeds.
+
 - Hosted CI is intentionally inactive; run root quality commands locally until activation is approved.
 
 ## Infrastructure setup
@@ -41,6 +44,7 @@ pnpm infra:up
 pnpm db:generate
 pnpm db:migrate:deploy
 pnpm infra:smoke
+pnpm build              # integration starts the compiled worker
 pnpm test:integration
 pnpm infra:down
 ```
