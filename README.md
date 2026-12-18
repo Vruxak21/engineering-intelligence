@@ -4,16 +4,17 @@ Engineering Intelligence is an open-source, local-first project for connecting s
 
 ## Current implementation
 
-BOOT-001 and INFRA-001 provide the local development and database foundation, not the complete product:
+BOOT-001, INFRA-001, and UI-001 provide the local development, database, and **Revfolio** product workspace foundation, not the complete product:
 
-- A Next.js App Router landing page.
+- **Revfolio web workspace (`apps/web`)**: Precision Neutral Slate + Cobalt-Indigo (`OKLCH`) design system (Light, Dark, and System default), responsive `AppShell` with collapsible desktop rail, accessible mobile drawer, collapsible non-navigating "Coming next" disclosure, and three active routes (`/`, `/status`, `/settings`).
+- **Same-origin diagnostics adapter (`GET /api/system/status`)**: Server-only loopback proxy querying fixed `/health` and `/ready` endpoints on the local Fastify API without exposing backend URLs or credentials to browser clients.
 - A Fastify API with `GET /health` and bounded `GET /ready`.
 - An independent Node.js worker process with `pg-boss` queue and PostgreSQL heartbeat support.
 - Containerized PostgreSQL 17.12 and pgvector 1.0.0 on Alpine Linux (`infrastructure/postgres/Dockerfile`) with separated roles and Prisma 7 migrations.
 - Contained local filesystem storage (`@local/storage`) and optional loopback Ollama adapter (`@local/ollama`).
 - A pnpm workspace with pinned runtime and dependency versions.
 - Local loopback defaults, `.env.example`, and `.local/` isolation.
-- Vitest unit, behavioral, formal, and isolated Docker integration coverage.
+- Vitest unit, behavioral, UI component, Playwright accessibility, formal, and isolated Docker integration coverage.
 - No repository ingestion, parsing, indexing, authentication, AI chat, MCP server, or paid service.
 
 The full product direction is described in [the vision](docs/product/VISION.md), [PRD](docs/product/PRD.md) and [roadmap](docs/product/ROADMAP.md). Do not treat those documents as implemented functionality.
@@ -22,7 +23,7 @@ The full product direction is described in [the vision](docs/product/VISION.md),
 
 - Node.js 24.24.0 from `.node-version`.
 - pnpm 12.26.0.
-- macOS is currently the only runtime environment verified for BOOT-001.
+- macOS is currently the only host runtime environment verified.
 - Linux and Windows behavior remains unverified.
 
 Use `fnm use` or an equivalent runtime manager before running commands.
@@ -64,6 +65,8 @@ pnpm typecheck
 pnpm lint
 pnpm format:check
 pnpm test
+pnpm test:ui
+pnpm test:e2e
 pnpm build
 python3 scripts/check_setup.py
 pnpm audit

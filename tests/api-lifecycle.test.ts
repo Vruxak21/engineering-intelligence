@@ -3,11 +3,60 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
+
+const INFRASTRUCTURE_URLS = [
+  "DATABASE_URL",
+  "QUEUE_DATABASE_URL",
+  "MIGRATION_DATABASE_URL",
+  "SHADOW_DATABASE_URL",
+];
+
+/**
+ * `pnpm dev:api` runs scripts/api.mjs, which loads ../.local/infra.env and ../.env
+ * relative to its own location. A developer's (possibly unreachable) infrastructure
+ * configuration there makes the dev API wait for the database before listening, so
+ * these launcher tests run in a test-owned workspace without those files. The launcher
+ * is copied rather than linked, because Node resolves a linked entry script to its real
+ * path; the API source is linked so the real code and its dependencies run.
+ */
+function apiWorkspace() {
+  const workspace = mkdtempSync(join(tmpdir(), "api-wrapper-"));
+  onTestFinished(() => rmSync(workspace, { recursive: true, force: true }));
+  mkdirSync(join(workspace, "apps/api"), { recursive: true });
+  mkdirSync(join(workspace, "scripts"));
+  for (const file of [
+    "package.json",
+    "pnpm-workspace.yaml",
+    "apps/api/package.json",
+    "scripts/api.mjs",
+  ])
+    copyFileSync(resolve(file), join(workspace, file));
+  symlinkSync(resolve("apps/api/src"), join(workspace, "apps/api/src"));
+  for (const envFile of [".local/infra.env", ".env"])
+    expect(existsSync(join(workspace, envFile))).toBe(false);
+  return workspace;
+}
+
+/** The developer's shell may export database URLs; these tests exercise infrastructure-free mode. */
+function launcherEnv(apiPort: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, API_PORT: apiPort };
+  for (const key of INFRASTRUCTURE_URLS) delete env[key];
+  return env;
+}
 
 async function freePort() {
   const server = createServer();
@@ -47,8 +96,8 @@ it.each(["", "0", "65536", "1.5", "credential-sentinel"])(
   "pnpm dev:api rejects invalid API_PORT %j",
   async (value) => {
     const child = spawn("pnpm", ["dev:api"], {
-      cwd: fileURLToPath(new URL("../", import.meta.url)),
-      env: { ...process.env, API_PORT: value },
+      cwd: apiWorkspace(),
+      env: launcherEnv(value),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stderr = "";
@@ -76,8 +125,8 @@ it("pnpm dev:api exits nonzero when the test-owned port is occupied", async () =
     throw new Error("Could not identify occupied test port");
 
   const child = spawn("pnpm", ["dev:api"], {
-    cwd: fileURLToPath(new URL("../", import.meta.url)),
-    env: { ...process.env, API_PORT: String(address.port) },
+    cwd: apiWorkspace(),
+    env: launcherEnv(String(address.port)),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stderr = "";
@@ -99,8 +148,8 @@ it("pnpm dev:api exits nonzero when the test-owned port is occupied", async () =
 it("pnpm dev:api starts hot reload and cleans up on SIGTERM", async () => {
   const port = await freePort();
   const child = spawn("pnpm", ["dev:api"], {
-    cwd: fileURLToPath(new URL("../", import.meta.url)),
-    env: { ...process.env, API_PORT: String(port) },
+    cwd: apiWorkspace(),
+    env: launcherEnv(String(port)),
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
   });

@@ -15,6 +15,14 @@
     "scripts/*.mjs",
     "vitest.config.ts",
     "vitest.integration.config.ts",
-    "vitest.formal.config.ts"
+    "vitest.formal.config.ts",
+    "vitest.web.config.ts",
+    "playwright.config.ts"
+  ],
+  "exclude": [
+    "tests/web/**",
+    "tests/e2e/**",
+    "tests/web-api-adapter.test.ts",
+    "tests/web-adapter-formal.test.ts"
   ]
 }

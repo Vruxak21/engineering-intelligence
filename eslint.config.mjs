@@ -7,6 +7,8 @@ export default [
       "**/.next/**",
       "**/dist/**",
       "**/next-env.d.ts",
+      "playwright-report/**",
+      "test-results/**",
     ],
   },
   ...tseslint.configs.recommended,

@@ -1,9 +1,33 @@
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  symlinkSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, onTestFinished } from "vitest";
+
+const INFRASTRUCTURE_URLS = [
+  "DATABASE_URL",
+  "QUEUE_DATABASE_URL",
+  "MIGRATION_DATABASE_URL",
+  "SHADOW_DATABASE_URL",
+];
+
+/** The developer's shell may export database URLs; these tests exercise infrastructure-free mode. */
+function infrastructureFreeEnv() {
+  const env = { ...process.env };
+  for (const key of INFRASTRUCTURE_URLS) delete env[key];
+  return env;
+}
 
 beforeAll(() => {
   const built = spawnSync(
@@ -13,7 +37,10 @@ beforeAll(() => {
   );
   if (built.status !== 0)
     throw new Error(`Worker build failed: ${built.stderr.trim()}`);
-});
+  // Build preparation only, not an application timing contract: the build runs through
+  // pnpm, whose pre-run dependency verification was measured at 3.5–5.7 s per invocation
+  // while the lockfile fails the supply-chain policy (about 0.3 s once it passes).
+}, 30_000);
 
 it.each(["SIGINT", "SIGTERM"] as const)(
   "worker exits cleanly on %s",
@@ -21,7 +48,7 @@ it.each(["SIGINT", "SIGTERM"] as const)(
     const child = spawn(
       process.execPath,
       [fileURLToPath(new URL("../apps/worker/src/main.ts", import.meta.url))],
-      { stdio: ["ignore", "pipe", "pipe"] },
+      { env: infrastructureFreeEnv(), stdio: ["ignore", "pipe", "pipe"] },
     );
     const lines = createInterface({ input: child.stdout });
     const exited = once(child, "exit");
@@ -56,7 +83,7 @@ it.each(["SIGINT", "SIGTERM"] as const)(
     const child = spawn(
       process.execPath,
       [fileURLToPath(new URL("../apps/worker/dist/main.js", import.meta.url))],
-      { stdio: ["ignore", "pipe", "pipe"] },
+      { env: infrastructureFreeEnv(), stdio: ["ignore", "pipe", "pipe"] },
     );
     const lines = createInterface({ input: child.stdout });
     const exited = once(child, "exit");
@@ -86,8 +113,25 @@ it.each(["SIGINT", "SIGTERM"] as const)(
 );
 
 it("pnpm worker process group termination remains an intentional wrapper signal", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "worker-wrapper-"));
+  onTestFinished(() => rmSync(workspace, { recursive: true, force: true }));
+  mkdirSync(join(workspace, "apps/worker"), { recursive: true });
+  for (const file of [
+    "package.json",
+    "pnpm-workspace.yaml",
+    "apps/worker/package.json",
+  ])
+    copyFileSync(resolve(file), join(workspace, file));
+  symlinkSync(resolve("apps/worker/src"), join(workspace, "apps/worker/src"));
+  // The worker's dev script loads ../../.local/infra.env and ../../.env relative to
+  // apps/worker. In this test-owned workspace neither file exists, so the developer's
+  // infrastructure configuration cannot switch the child into database-backed mode.
+  for (const envFile of [".local/infra.env", ".env"])
+    expect(existsSync(join(workspace, envFile))).toBe(false);
+  const env = infrastructureFreeEnv();
   const child = spawn("pnpm", ["dev:worker"], {
-    cwd: fileURLToPath(new URL("../", import.meta.url)),
+    cwd: workspace,
+    env,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -98,6 +142,10 @@ it("pnpm worker process group termination remains an intentional wrapper signal"
     output += `${line}\n`;
   };
   lines.on("line", collect);
+  let errors = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    errors += chunk.toString();
+  });
   const deadline = setTimeout(() => {
     try {
       process.kill(-child.pid!, "SIGKILL");
@@ -126,6 +174,7 @@ it("pnpm worker process group termination remains an intentional wrapper signal"
     expect(performance.now() - start).toBeLessThanOrEqual(5000);
     expect(code === 0 || (code === null && signal === "SIGTERM")).toBe(true);
     expect(output).toContain('"event":"stopped"');
+    expect(errors).not.toContain("startup_failed");
   } finally {
     clearTimeout(deadline);
     lines.close();

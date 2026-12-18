@@ -1,10 +1,11 @@
 # Architecture
 Agreed direction: TypeScript-first modular monolith, independent worker processes, optional Python transcription worker. Next.js web → Fastify API → domain modules → PostgreSQL/pgvector and pg-boss jobs → isolated Git/index/AI workers. Native Ollama on macOS, local filesystem volumes. No mandatory external cloud. Team mode requires authenticated network deployment and explicit authorization; local default binds loopback. Plain pnpm workspace (`apps/*`, `packages/*`).
 
-## Current implemented boundaries (BOOT-001 / INFRA-001)
-- Applications: `apps/web` (Next.js landing foundation), `apps/api` (Fastify liveness `GET /health` and bounded `GET /ready` probe orchestration), and `apps/worker` (pg-boss `infra.smoke` consumer and PostgreSQL heartbeat/stale-cleanup loop).
+## Current implemented boundaries (BOOT-001 / INFRA-001 / UI-001)
+- Applications: `apps/web` (Revfolio Next.js App Router workspace shell, semantic OKLCH design system, `/`, `/status`, `/settings` pages, and server-only same-origin `GET /api/system/status` adapter querying fixed loopback API `/health` and `/ready`), `apps/api` (Fastify liveness `GET /health` and bounded `GET /ready` probe orchestration), and `apps/worker` (pg-boss `infra.smoke` consumer and PostgreSQL heartbeat/stale-cleanup loop).
 - Shared infrastructure packages: `packages/config` (Zod env/port/URL validation), `packages/database` (`pg.Pool`, Prisma 7 `@prisma/adapter-pg`, `pgvector` smoke, heartbeat lease queries), `packages/queue` (`pg-boss` `infra.smoke` queue and readiness checker), `packages/storage` (contained local filesystem storage with `O_NOFOLLOW` and `0700` owned temporary directories), and `packages/ollama` (loopback-only optional adapter).
 - Persistence: PostgreSQL 17.12 / pgvector 1.0.0 in Docker Compose (`compose.yaml`) with separated `ei_init`, `ei_migrate` (`app`/`infra` owner), `ei_app` (DML only), and `ei_queue` (`pgboss` owner) roles.
+- Web status model (UI-001 Phase 03.6): the server-only adapter normalizes Fastify `/health` and `/ready` into one snapshot. `readiness` is non-null only when HTTP status, aggregate and required checks agree; required = database, pgvector, queue, storage; worker and local AI are optional and never gate core readiness. Every consumer (header, Overview, diagnostics, settings) renders through one `buildStatusView` presentation model. Snapshots expire after a 60 s lease (5 s future-skew tolerance) and are then shown as last-known.
 - Shared infrastructure packages do not import UI or deployment-specific adapters. Domain modules (`apps/mcp`, ingestion, parsing, retrieval, auth) remain deferred to later phases.
 
 ## Planned data flows (Phase 03+)

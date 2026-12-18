@@ -132,7 +132,7 @@ Existing hardware, electricity and internet for initial installation are externa
 
 ### BOOT-001-F-001: API development watcher does not fail fast
 - **Severity:** Medium
-- **Affected files:** [apps/api/package.json](/Users/vruxiee/Documents/Projects/engineering-intelligence/apps/api/package.json:7), [apps/api/src/main.ts](/Users/vruxiee/Documents/Projects/engineering-intelligence/apps/api/src/main.ts:21), [apps/api/src/main.ts](/Users/vruxiee/Documents/Projects/engineering-intelligence/apps/api/src/main.ts:25), [apps/api/src/main.ts](/Users/vruxiee/Documents/Projects/engineering-intelligence/apps/api/src/main.ts:30)
+- **Affected files:** [apps/api/package.json](../../apps/api/package.json:7), [apps/api/src/main.ts](../../apps/api/src/main.ts:21), [apps/api/src/main.ts](../../apps/api/src/main.ts:25), [apps/api/src/main.ts](../../apps/api/src/main.ts:30)
 - **Expected:** Invalid configuration or initial binding failure exits nonzero and releases the watcher/process group.
 - **Actual:** `node --watch` remains running after the child reports invalid configuration or binding failure.
 - **Evidence:** Formal testing used test-owned ports and observed the watcher remaining alive; source uses `process.exit(1)` for invalid env and `process.exitCode = 1` after bind rejection.
@@ -146,7 +146,7 @@ Existing hardware, electricity and internet for initial installation are externa
 
 ### BOOT-001-F-002: Worker wrapper SIGTERM status
 - **Severity:** Low
-- **Affected files:** [apps/worker/src/main.ts](/Users/vruxiee/Documents/Projects/engineering-intelligence/apps/worker/src/main.ts:2), [apps/worker/src/main.ts](/Users/vruxiee/Documents/Projects/engineering-intelligence/apps/worker/src/main.ts:9), [apps/worker/package.json](/Users/vruxiee/Documents/Projects/engineering-intelligence/apps/worker/package.json:7), [tests/lifecycle.test.ts](/Users/vruxiee/Documents/Projects/engineering-intelligence/tests/lifecycle.test.ts:8)
+- **Affected files:** [apps/worker/src/main.ts](../../apps/worker/src/main.ts:2), [apps/worker/src/main.ts](../../apps/worker/src/main.ts:9), [apps/worker/package.json](../../apps/worker/package.json:7), [tests/lifecycle.test.ts](../../tests/lifecycle.test.ts:8)
 - **Expected:** The application and package-manager contract must distinguish direct process status from process-group status.
 - **Actual:** Direct worker exits 0 under both signals; pnpm group termination reports −15 under SIGTERM.
 - **Evidence:** Formal testing and source inspection; no socket or process remained after termination.
@@ -160,7 +160,7 @@ Existing hardware, electricity and internet for initial installation are externa
 
 ### BOOT-001-F-003: Missing favicon
 - **Severity:** Low
-- **Affected files:** [apps/web/app/layout.tsx](/Users/vruxiee/Documents/Projects/engineering-intelligence/apps/web/app/layout.tsx:5)
+- **Affected files:** [apps/web/app/layout.tsx](../../apps/web/app/layout.tsx:5)
 - **Expected:** Browser navigation has no favicon 404.
 - **Actual:** Chrome requests `/favicon.ico`; no matching icon is supplied.
 - **Evidence:** Formal testing Chrome network/console observation.

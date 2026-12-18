@@ -17,5 +17,7 @@ recordings/
 models/
 *.log
 .DS_Store
+playwright-report/
+test-results/
 __pycache__/
 .venv/
