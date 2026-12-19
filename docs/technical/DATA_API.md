@@ -38,7 +38,7 @@ Migration `packages/database/prisma/migrations/20261218120000_ing_001_repository
   - `GET/DELETE /repositories/:id`;
   - `GET/POST /repositories/:id/imports`;
   - `GET /repositories/:id/files?cursor&limit≤500&filter=all|included|excluded` (keyset by ordinal; the cursor is bound to the snapshot and returns `409 snapshot_changed` after a re-import). A page can hold fewer than `limit` files: it is also capped at 512 KiB of file data, but always holds at least one file. Clients must follow `nextCursor` and must not stop on a short page (review B-4). An out-of-range cursor ordinal returns `400 invalid_cursor` (review B-3).
-  - `GET /imports/:id` and `POST /imports/:id/cancel`.
+  - `GET /imports/:id` and `POST /imports/:id/cancel`. Cancelling returns `202 {status: "cancelled"}` for a queued import and `202 {status: "cancel_requested"}` for a running one; repeating the request while the worker is still stopping returns `cancel_requested` again and keeps the original request time. A finished import returns `409 import_not_active`.
 - **Next.js:** the same paths under `/api/…`.
 
 **Contract details:**
