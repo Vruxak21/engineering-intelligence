@@ -34,7 +34,7 @@ The API development command uses Node watch mode behind a minimal launcher. Inva
 - Core readiness requires PostgreSQL, pgvector, queue and storage only. A missing worker heartbeat shows "Core ready · Worker inactive"; offline Ollama shows "Core ready · AI offline". A status older than 60 s is shown as last-known until a refresh succeeds.
 
 - Repository import (Repositories page) needs the worker running and a Git with the 2026-10-26 security fixes (2.56.1+, or 2.55.1/2.54.1/2.53.1/2.52.1/2.51.3/2.50.2). macOS's Apple Git 2.50.1 is refused and imports fail with "Git version not supported". Install a patched Git (for example `brew install git`) and set `GIT_BINARY` to its absolute path (such as `/opt/homebrew/bin/git`) in `.env`. Import limits and the optional `IMPORT_HTTPS_PROXY` are documented in `.env.example`. Imported repositories are stored as bare clones under `EI_DATA_DIR/repositories` with owner-only permissions; they include files that the file list marks as excluded.
-- After pulling ING-001, apply the new migration with `pnpm db:migrate:deploy`.
+- After pulling ING-001, apply its three new migrations with `pnpm db:migrate:deploy`, then rewrite the storage ownership marker (below).
 
 - Hosted CI is intentionally inactive; run root quality commands locally until activation is approved.
 

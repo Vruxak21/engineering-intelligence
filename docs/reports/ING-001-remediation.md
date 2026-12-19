@@ -283,3 +283,18 @@ Not re-run: the opt-in live GitHub test (I18), unchanged and covered by the real
 - The UI suite is now 53 tests.
 - **The owner approved the visuals on 18 December 2026**, recorded in the session; no agent approval was substituted.
 - Known item outside ING-001: the UI-001 shell truncates the breadcrumb at 375 px (backlog ING-R-UI2).
+
+## 9. Publication record (19 December 2026)
+
+| Item | Value |
+|---|---|
+| Branch | `feat/ing-001-public-repo-import` (from `main` at `70f5ab2835d5213b00ed643483c7fbb3f261a6f3`) |
+| Implementation commit | `d3e002aa026b2eb50d3af0415235c5ba01e1a0be` (115 paths) |
+| Staged checks | `git diff --cached --check` clean; `gitleaks git --staged`: 1 known false positive (a commit ID in `ING-001-testing.md`) |
+| Pull request | [#6](https://github.com/Vruxak21/engineering-intelligence/pull/6), squash-merged by the repository owner account |
+| Merge commit | `2c8cb45d208fcaecdbef3b15bf767a2c29cdac08`; tree identical to the implementation commit |
+| `main` synchronization | local `main` = `origin/main` = `2c8cb45` |
+| Fresh remote clone | clone of the pushed branch, HEAD verified; cache-free `pnpm install --frozen-lockfile`; build, typecheck, lint, format, setup, audit (no known vulnerabilities) exit 0; unit 414 passed + 1 skipped ×3; UI 53/53; formal 9/9; Playwright 19/19; integration 51/51 (patched Git 2.56.1, isolated compose project); tree clean afterwards. The first integration attempt was interrupted by a session end before any results and was rerun. Results posted on the PR. |
+| Branch protection and CI | none on `main`; hosted CI inactive by policy (`quality.yml.disabled`) |
+| Authentication | per-command token for the repository owner account; the global active GitHub CLI account was not changed |
+| Owner data | development volumes, container and `.local` data untouched; no migration applied to the development database |

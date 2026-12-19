@@ -1,5 +1,9 @@
 # Handoff
 
+**ING-001 complete and published (19 December 2026); Phase 04 complete.** Implementation `d3e002aa026b2eb50d3af0415235c5ba01e1a0be` on `feat/ing-001-public-repo-import`, PR [#6](https://github.com/Vruxak21/engineering-intelligence/pull/6) squash-merged as `2c8cb45d208fcaecdbef3b15bf767a2c29cdac08`; local and remote `main` synchronized at that SHA (tree identical to the implementation commit). Fresh remote-clone verification of `d3e002a` passed: cache-free frozen install, build, typecheck, lint, format, setup, audit (no known vulnerabilities), unit 414 passed + 1 skipped ×3, UI 53/53, formal 9/9, Playwright 19/19, integration 51/51 with patched Git 2.56.1 (first integration attempt interrupted by a session end, rerun passed). Staged secret scan: one known commit-ID false positive only. Owner approved the visuals. 0 Critical/High/Medium findings open; deferred Info/Low items ING-R-* are in the backlog. Owner setup actions: rewrite the storage ownership marker as version 2 (`SETUP.md`), set `GIT_BINARY` to a patched Git, apply the three ING-001 migrations with `pnpm db:migrate:deploy`. Phase 05 not started; needs planning approval.
+
+### Previous checkpoint (publication readiness)
+
 **ING-001 review remediation complete and verified (18 December 2026). Stopped before publication approval.**
 
 - All 8 Medium review findings (A-1 to A-4, C-1 to C-4) and the approved Low findings (A-5, A-7, B-1 to B-7, C-5 to C-10) are resolved, with regression tests.
