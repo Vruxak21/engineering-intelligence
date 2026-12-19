@@ -597,7 +597,8 @@ export function createRepositoryStore(pool: pg.Pool) {
 
   /**
    * Cancels a queued import immediately, or asks the worker to stop a running one. A single
-   * conditional UPDATE, so it cannot interleave badly with the worker's claim.
+   * conditional UPDATE, so it cannot interleave badly with the worker's claim. Repeating the
+   * request while the worker is still stopping returns "cancel_requested" again.
    */
   async function requestCancel(
     importId: string,
@@ -607,8 +608,10 @@ export function createRepositoryStore(pool: pg.Pool) {
          status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE 'cancel_requested' END,
          phase = CASE WHEN status = 'queued' THEN 'done' ELSE phase END,
          finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END,
-         cancel_requested_at = now()
-       WHERE id = $1 AND status IN ('queued', 'running')
+         -- A repeated cancel keeps the first request time: the stale-cancel sweep
+         -- measures from it, so repeats must not postpone that sweep.
+         cancel_requested_at = COALESCE(cancel_requested_at, now())
+       WHERE id = $1 AND status IN ('queued', 'running', 'cancel_requested')
        RETURNING status`,
       [importId],
     );

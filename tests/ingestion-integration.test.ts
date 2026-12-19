@@ -264,6 +264,29 @@ describe("cancellation and publication", () => {
     expect(await store.requestCancel(repo.importId)).toBe("not_active");
   });
 
+  it("accepts a repeated cancel while the worker is stopping and keeps the first request time", async () => {
+    const repo = await newRepository();
+    await store.claimImport(repo.importId, "w1");
+    expect(await store.requestCancel(repo.importId)).toBe("cancel_requested");
+    // A fixed past time makes "unchanged" observable without relying on clock resolution.
+    const firstRequest = "2026-01-01T00:00:00.000Z";
+    await pool.query(
+      "UPDATE app.repository_imports SET cancel_requested_at = $2 WHERE id = $1",
+      [repo.importId, firstRequest],
+    );
+    expect(await store.requestCancel(repo.importId)).toBe("cancel_requested");
+    const after = await pool.query(
+      "SELECT status, cancel_requested_at FROM app.repository_imports WHERE id = $1",
+      [repo.importId],
+    );
+    expect(after.rows[0].status).toBe("cancel_requested");
+    expect(new Date(after.rows[0].cancel_requested_at).toISOString()).toBe(
+      firstRequest,
+    );
+    await store.finishImport(repo.importId, "w1", { status: "cancelled" });
+    expect(await store.requestCancel(repo.importId)).toBe("not_active");
+  });
+
   it("never both publishes and cancels when they race", async () => {
     for (let round = 0; round < 10; round += 1) {
       const repo = await newRepository();
