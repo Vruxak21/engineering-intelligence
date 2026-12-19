@@ -12,7 +12,9 @@
   "dependencies": {
     "@local/config": "workspace:*",
     "@local/database": "workspace:*",
+    "@local/ingestion": "workspace:*",
     "@local/ollama": "workspace:*",
-    "@local/queue": "workspace:*"
+    "@local/queue": "workspace:*",
+    "@local/storage": "workspace:*"
   }
 }

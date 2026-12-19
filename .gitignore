@@ -12,7 +12,9 @@ coverage/
 *.key
 .local/
 data/
-imports/
+# Root-level imported data only. Unanchored, this hid source directories named
+# "imports" (ING-001 T-01); tests/publishable-tree.test.ts guards against recurrences.
+/imports/
 recordings/
 models/
 *.log

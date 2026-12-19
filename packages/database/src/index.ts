@@ -2,6 +2,8 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import { PrismaClient } from "../generated/prisma/client.ts";
 
+export * from "./repositories.ts";
+
 export type DatabaseStatus = {
   database: "ready" | "unavailable";
   pgvector: "ready" | "unavailable";
@@ -145,4 +147,26 @@ export async function createInfrastructureDatabase(
     cleanupStaleHeartbeats,
     close,
   };
+}
+
+/**
+ * A dedicated pool for the repository store. Snapshot publication and deletion touch up
+ * to hundreds of thousands of rows, so they get a longer statement timeout than the
+ * infrastructure checks (2.5 s) without loosening those checks.
+ */
+export function createRepositoryPool(
+  connectionString: string,
+  options: { max: number; statementTimeoutMs: number },
+): pg.Pool {
+  const pool = new pg.Pool({
+    connectionString,
+    max: options.max,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 3000,
+    statement_timeout: options.statementTimeoutMs,
+  });
+  pool.on("error", () => {
+    // Failures surface through the calling operation.
+  });
+  return pool;
 }

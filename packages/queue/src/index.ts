@@ -2,6 +2,8 @@ import { PgBoss, type JobWithMetadata } from "pg-boss";
 import { z } from "zod";
 import pg from "pg";
 
+export * from "./repository-jobs.ts";
+
 export const INFRA_SMOKE_QUEUE = "infra.smoke";
 export const INFRA_SMOKE_RETRY_POLICY = {
   retryLimit: 2,

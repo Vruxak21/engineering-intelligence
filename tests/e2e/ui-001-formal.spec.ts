@@ -151,7 +151,11 @@ test.describe("UI-001 Formal Verification, Contrast, Live API & Screenshots", ()
       await page.goto("/");
       await expect(page.getByText("Environment ready").first()).toBeVisible();
       const overview: ContrastSpec[] = [
-        { name: "primaryButtonText", selector: 'a[href="/status"].bg-primary' },
+        // ING-001: the overview's primary action is now "Import a repository".
+        {
+          name: "primaryButtonText",
+          selector: 'a[href="/repositories"].bg-primary',
+        },
         {
           name: "outlineButtonText",
           selector: 'a[href="/settings"].border-input',

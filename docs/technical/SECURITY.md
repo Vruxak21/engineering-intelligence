@@ -38,3 +38,76 @@ Trivy or another approved open-source scanner must be run against the exact conf
 - Contradictory upstream evidence (for example HTTP 503 with every check ready, or a ready aggregate with a failed required check) is reported as `inconsistent_response` with unknown capability state and never as an all-clear.
 - UI-001 final verification: a caller-cancelled status request yields no snapshot (`/api/system/status` returns an empty `499` with `no-store`), so a superseded browser request is never recorded as an upstream timeout. A `/health` timeout or connection failure while `/ready` answers is reported as `timeout` or `unreachable` with unverified capabilities, not as a contradiction; a health error or invalid body alongside a ready answer remains `inconsistent_response`.
 - Supply chain: pnpm 12 runs with `trustPolicy: no-downgrade`, a 7-day `minimumReleaseAge` (`minimumReleaseAgeStrict: true`), `strictPeerDependencies`, `engineStrict` and an explicit `allowBuilds` list. These are not to be relaxed to make an install pass. `prisma@7.10.1` (CLI) fails the trust policy because it lacks the trusted-publisher provenance earlier releases had, so the project pins the trusted Prisma 7.9.1 with exact overrides `mysql2: "3.24.4"` and `deepmerge-ts: "8.0.2"` (the versions 7.10.1 itself ships) instead of adding any trust exception. Do not run `prisma studio` on 7.9.1 (it predates 7.10.0's Studio origin checks). See [UI-001-prisma-trust-recommendation.md](../reports/UI-001-prisma-trust-recommendation.md). A clean `pnpm audit` does not override a trust-policy failure.
+
+## ING-001 repository import controls
+
+See [ADR 0006](../decisions/0006-repository-import.md) for the rationale.
+
+**Input and transport**
+
+- Accepted input: only `https://github.com/<owner>/<repo>`. The parser rejects other schemes and hosts, credentials, ports, queries, fragments, percent-encoding, backslashes, non-ASCII text and any path below the repository root. Error messages never echo the input.
+- Accepted Git remotes: only canonical URLs. Production never accepts a `file://` remote.
+- No imported code runs:
+  - clones are bare with an empty template, so there is no working tree, hooks or LFS smudge;
+  - submodules are not recursed, `core.symlinks=false`, `fsckObjects` is on and HTTP redirects are refused.
+- Git environment: allowlisted, with no system or global config, no credential helpers or prompts, and `GIT_ALLOW_PROTOCOL=https`. Ambient `GIT_*`, proxy and SSH variables are not inherited.
+- Git process: started without a shell, in its own process group, at lowered priority, with a timeout and output limits. Cancellation kills the whole group (SIGTERM, then SIGKILL after 3 s).
+- Proxy: only the explicit `IMPORT_HTTPS_PROXY` (an http/https URL without a path) is used. REST metadata is disabled while a proxy is set.
+- **Git version policy:** the worker refuses Git without the 2026-10-26 security fixes (CVE-2026-111760, CVE-2026-113408, CVE-2026-114466, CVE-2026-114467, CVE-2026-114469 and CVE-2026-105437; release notes `Documentation/RelNotes/2.56.1.adoc` and GHSA-vp2w-7xxj-jvxr). CVE-2026-111760 is exploitable without recursive clones, so avoiding `--recurse-submodules` is not a substitute for the gate. The minimum is 2.56.1, or one of the patched maintenance releases 2.55.1, 2.54.1, 2.53.1, 2.52.1, 2.51.3 or 2.50.2. Apple Git 2.50.1 is refused. Re-check this table against new Git security releases.
+
+**Sensitive blobs at rest**
+
+- A bare clone holds every blob of the imported commit, including files excluded from analysis (`.env`, keys, credentials).
+- Exclusion only affects what is listed as included and what IDX-001 will index; it does not remove data from disk.
+- Protections:
+  - after cloning, storage directories are `0700` and files have no group or other permissions;
+  - paths are built only from server UUIDs;
+  - no route serves blob content;
+  - deletion and pruning remove the directories.
+- Full-disk encryption is recommended. Do not import repositories you are not permitted to copy.
+
+**Request boundary**
+
+- Both Next.js and Fastify:
+  - require a loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`; otherwise `421`);
+  - refuse `Sec-Fetch-Site: cross-site|same-site`;
+  - require `application/json` for POST.
+- Fastify additionally refuses any request that carries an `Origin` header, because browsers must go through Next.js.
+- Next.js mutations require an `Origin` equal to the host, or `Sec-Fetch-Site: same-origin`.
+- Unknown request fields are rejected with `400 invalid_request` in both layers. This covers undeclared body properties (Ajv `removeAdditional: false`), undeclared or repeated query parameters, and bodies on GET or DELETE. Nothing is silently stripped.
+- Bodies are limited to 16 KiB in both layers. Next.js re-serializes validated JSON, forwards only `accept` and `content-type`, refuses upstream redirects and bounds upstream bodies to 1 MiB.
+- Responses are `no-store`, and errors are generic with no stack traces, paths or SQL.
+
+**Destructive storage operations (ING-001 remediation F-02, F-03; review A-1, A-2)**
+
+- Storage ownership: `repositories/.ownership.json` (version 2) must name this database's `app.installation` id, the database OID and the cluster system identifier. The application role may only read `app.installation`. Imports, deletion and every maintenance filesystem step check the marker first.
+  - On a missing, mismatched, outdated (version 1), oversized, non-regular or symlinked marker, nothing is removed. Imports fail with `storage_unverified`, deletions retry and maintenance runs only its database steps.
+  - Non-empty storage is never claimed automatically. An empty directory is claimed with an atomic create-if-absent (`link()`), so two concurrent workers cannot both claim it.
+  - The database OID detects a copy within one cluster (`CREATE DATABASE … TEMPLATE`, or a dump restored into a new database), and the system identifier detects a restore into another cluster.
+  - Remaining risk: a physical copy of the whole cluster (a file-level copy or a streaming replica promoted to primary) keeps all three values. Two such clusters pointed at one data directory are not told apart.
+- Directories this database does not reference are never deleted automatically. This covers unknown storage, unknown snapshots and temporary clones of unknown imports. A restored or copied database can legitimately not know them, so maintenance only counts them as `unreferenced`. Rows are created before their directories and removed after them, so a known directory always has a row while it exists.
+- Orphaned Git: before removing a temporary clone, maintenance reads a fresh process table (`/bin/ps`, fixed environment). It signals only Git executables whose command line names that directory, plus the members of process groups led by such a Git. It sends SIGTERM, then after 2 s re-reads the table and sends SIGKILL only to processes that still match.
+  - No PID is stored or reused between runs. The remaining risk is PID recycling in the short gap between one snapshot and its signal; the command-line match keeps an unrelated process from qualifying unless it also names the directory.
+  - Any other process that names the directory blocks removal and is never signalled. If the process table cannot be read, removal is deferred.
+  - A path is matched only if `ps` can show it verbatim (review A-2). `ps` runs with a UTF-8 locale. On macOS `ps` encodes non-ASCII characters in other locales, so a literal match on such a path would silently find nothing.
+  - Paths made only of printable ASCII (except the backslash) are matched directly.
+  - For any other character set, the worker first starts a short-lived probe process (`node -e` with a timer, no imported code) whose arguments contain those exact characters. It checks that the process table shows them verbatim, then kills the probe. Only a verified set is cached.
+  - Paths with control characters, or a failed probe, make the check report `unknown`, so removal is deferred. This is fail-closed in practice, not only on paper.
+  - The worker logs `process_guard` at startup with `ok`, `process_table_unavailable` or `path_not_representable`, so a data directory that blocks clean-up is visible at once.
+- Quiet period: temporary and staging directories are removed only when nothing under them changed for 15 s (`newestModification`, no symlink following, unknown or very large trees count as busy).
+- An ambiguous publication result (for example, a connection lost during `COMMIT`) never deletes the snapshot, whatever state a re-read shows: the commit may still be completing. The worker logs `snapshot_kept_after_error`. If the snapshot is still `staging` once the import is stale, maintenance's orphan-staging sweep removes it under row locks (review A-3 and its follow-up).
+- Deleting a repository also removes the temporary clones of its imports, under the same process and quiet-period guards. Deletion retries while any of them is busy or recently modified, so a clone is never left behind without a row that names it.
+
+**Concurrency and fencing**
+
+- Every worker state change is conditional on the worker's ownership and current status, and publication re-checks both under row locks.
+- Ownership is a fencing token generated for each claim (`<worker id>:<random>`), so a restarted process with the same worker id cannot act for an earlier attempt (review B-1).
+- Metadata, staging-snapshot and file-row writes are fenced by the same token in SQL. A refused write stops the attempt as `cancelled` or `lost` (review B-6).
+- A reader lease takes a share lock on the snapshot and the repository, so it cannot be granted after deletion was requested (review B-7).
+- Deletion and cancellation that commit first always win.
+- Stale workers cannot publish after recovery.
+
+**Untrusted text**
+
+- Repository descriptions, paths and names are rendered as React text only, never as HTML.
+- External GitHub links use `rel="noopener noreferrer nofollow"`.

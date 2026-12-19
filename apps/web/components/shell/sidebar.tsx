@@ -7,6 +7,7 @@ import {
   Activity,
   ChevronDown,
   ChevronRight,
+  FolderGit2,
   LayoutGrid,
   PanelLeftClose,
   PanelLeftOpen,
@@ -22,11 +23,16 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { PRODUCT_IDENTITY } from "@/lib/brand";
-import { PLANNED_CAPABILITIES, PRIMARY_NAV_ITEMS } from "@/lib/navigation";
+import {
+  isNavItemActive,
+  PLANNED_CAPABILITIES,
+  PRIMARY_NAV_ITEMS,
+} from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
 const NAV_ICONS = {
   "/": LayoutGrid,
+  "/repositories": FolderGit2,
   "/status": Activity,
   "/settings": Settings,
 } as const;
@@ -120,7 +126,7 @@ export function SidebarContent({
           <nav aria-label="Primary navigation" className="space-y-1">
             {PRIMARY_NAV_ITEMS.map((item) => {
               const Icon = NAV_ICONS[item.href];
-              const isActive = pathname === item.href;
+              const isActive = isNavItemActive(item.href, pathname);
 
               const linkEl = (
                 <Link

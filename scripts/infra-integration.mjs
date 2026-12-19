@@ -240,6 +240,8 @@ try {
       "--config",
       "vitest.integration.config.ts",
       "tests/infrastructure.test.ts",
+      "tests/ingestion-integration.test.ts",
+      "tests/ingestion-pipeline.test.ts",
     ],
     root,
     isolatedEnv,

@@ -6,6 +6,7 @@
     "jsx": "react-jsx",
     "lib": ["dom", "dom.iterable", "esnext"],
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "resolveJsonModule": true,
     "baseUrl": ".",
@@ -18,6 +19,7 @@
     "apps/web/next-env.d.ts",
     "tests/web-api-adapter.test.ts",
     "tests/web-adapter-formal.test.ts",
+    "tests/web-repository-proxy.test.ts",
     "tests/web/**/*.ts",
     "tests/web/**/*.tsx",
     "tests/e2e/**/*.ts"

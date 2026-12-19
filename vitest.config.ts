@@ -15,6 +15,11 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
-    exclude: ["tests/infrastructure.test.ts", "tests/web/**"],
+    exclude: [
+      "tests/infrastructure.test.ts",
+      "tests/ingestion-integration.test.ts",
+      "tests/ingestion-pipeline.test.ts",
+      "tests/web/**",
+    ],
   },
 });

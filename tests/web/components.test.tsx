@@ -114,10 +114,15 @@ describe("Overview and Navigation", () => {
 
     fireEvent.click(disclosureBtn);
     expect(disclosureBtn).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Repositories")).toBeInTheDocument();
+    expect(screen.getByText("Ask AI")).toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: /Repositories/i }),
+      screen.queryByRole("link", { name: /Ask AI/i }),
     ).not.toBeInTheDocument();
+    // Repositories graduated from planned capabilities to primary navigation.
+    expect(screen.getByRole("link", { name: "Repositories" })).toHaveAttribute(
+      "href",
+      "/repositories",
+    );
   });
 });
 

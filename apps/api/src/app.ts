@@ -1,4 +1,9 @@
 import Fastify from "fastify";
+import { registerRequestSecurity } from "./request-security.ts";
+import {
+  registerRepositoryRoutes,
+  type RepositoryRouteOptions,
+} from "./repository-routes.ts";
 
 export type ReadinessResponse = {
   status: "ready" | "degraded";
@@ -15,9 +20,18 @@ export type ReadinessResponse = {
 };
 
 export function createApp(
-  options: { readiness?: () => Promise<ReadinessResponse> } = {},
+  options: {
+    readiness?: () => Promise<ReadinessResponse>;
+    repositories?: RepositoryRouteOptions;
+  } = {},
 ) {
-  const app = Fastify();
+  const app = Fastify({
+    bodyLimit: 16 * 1024,
+    // F-01: reject undeclared properties (HTTP 400) instead of silently removing them.
+    ajv: { customOptions: { removeAdditional: false } },
+  });
+  registerRequestSecurity(app);
+  if (options.repositories) registerRepositoryRoutes(app, options.repositories);
   app.addSchema({
     $id: "liveness",
     type: "object",
