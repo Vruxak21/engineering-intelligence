@@ -97,3 +97,5 @@ pnpm 12 checks the lockfile against `minimumReleaseAge` and `trustPolicy` before
 - macOS `ps` escapes non-ASCII text under `LC_ALL=C`. A process match is only trustworthy after proving that the table shows the exact characters.
 - `pnpm db:migrate:deploy` loads the repository's `.local/infra.env`. For isolated databases, run Prisma directly under `env -i` with only the isolated URL.
 - A UI regression test counts only once it has been shown to fail with its fix removed.
+- When the active GitHub CLI account is not the repository owner, pass the owner's token per command (`GH_TOKEN=$(gh auth token --user <owner>)`) instead of switching the global account.
+- Long verification scripts should record each step's result as it finishes, so an interrupted run can be resumed from the failed step rather than repeated.
