@@ -388,6 +388,7 @@ describe("GitHub REST metadata", () => {
         archived: true,
         sizeKb: 12,
         defaultBranch: "main",
+        visibility: null,
       },
     });
     expect(calls[0]![0]).toBe("https://api.github.com/repos/octo/repo");

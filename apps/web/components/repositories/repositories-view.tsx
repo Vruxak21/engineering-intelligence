@@ -1,6 +1,11 @@
 "use client";
 
 import * as React from "react";
+import {
+  CREDENTIAL_IN_TEXT_FIELD_MESSAGE,
+  isCredentialInTextFieldError,
+  looksLikeGitHubCredential,
+} from "@/lib/credential-text";
 import Link from "next/link";
 import { FolderGit2, FolderPlus, Loader2, Plus } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -30,6 +35,10 @@ import {
   usePolling,
   useStatusAnnouncement,
 } from "@/components/repositories/live-updates";
+import {
+  AccessBadges,
+  PrivateImportPanel,
+} from "@/components/github/private-import";
 import {
   formatFileCount,
   isImportActive,
@@ -154,9 +163,9 @@ export function RepositoriesView() {
           Repositories
         </h1>
         <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-          Import public GitHub repositories into a project. Revfolio stores a
-          read-only copy of the default branch on this machine and lists its
-          files. Imported code is never run.
+          Import public or private GitHub repositories into a project. Revfolio
+          stores a read-only copy of the default branch on this machine and
+          lists its files. Imported code is never run.
         </p>
       </section>
 
@@ -171,7 +180,7 @@ export function RepositoriesView() {
         <EmptyState
           icon={<FolderPlus className="h-5 w-5" aria-hidden="true" />}
           title="Create a project to get started"
-          description="Projects group related repositories. Create one, then import a public GitHub repository into it."
+          description="Projects group related repositories. Create one, then import a GitHub repository into it."
           actions={
             <Button size="sm" onClick={() => setCreateOpen(true)}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -267,12 +276,19 @@ function CreateProjectDialog({
       setError("Enter a project name.");
       return;
     }
+    // T2-05: a token pasted here never leaves the browser.
+    if (looksLikeGitHubCredential(name)) {
+      setName("");
+      setError(CREDENTIAL_IN_TEXT_FIELD_MESSAGE);
+      return;
+    }
     setSubmitting(true);
     try {
       const { project } = await repositoryClient.createProject(name);
       onOpenChange(false);
       onCreated(project);
     } catch (caught) {
+      if (isCredentialInTextFieldError(caught)) setName("");
       setError(errorMessage(caught));
     } finally {
       setSubmitting(false);
@@ -327,6 +343,8 @@ function CreateProjectDialog({
   );
 }
 
+const SOURCES = ["public", "private"] as const;
+
 function ImportForm({
   projectId,
   onImported,
@@ -340,9 +358,38 @@ function ImportForm({
     repositoryId?: string;
   } | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
+  const [source, setSource] = React.useState<"public" | "private">("public");
+  const sourceGroupRef = React.useRef<HTMLDivElement>(null);
+
+  // R-14: radio-group keyboard pattern (as ThemeRadioCards): one Tab stop on the
+  // checked radio; arrow keys move and select with wrap-around; Home and End jump.
+  function onSourceKeyDown(event: React.KeyboardEvent, index: number) {
+    const last = SOURCES.length - 1;
+    const target =
+      event.key === "ArrowRight" || event.key === "ArrowDown"
+        ? (index + 1) % SOURCES.length
+        : event.key === "ArrowLeft" || event.key === "ArrowUp"
+          ? (index - 1 + SOURCES.length) % SOURCES.length
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? last
+              : null;
+    if (target === null) return;
+    event.preventDefault();
+    setSource(SOURCES[target]);
+    sourceGroupRef.current
+      ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+      [target]?.focus();
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (looksLikeGitHubCredential(url)) {
+      setUrl("");
+      setError({ message: CREDENTIAL_IN_TEXT_FIELD_MESSAGE });
+      return;
+    }
     if (!looksLikeGitHubRepositoryUrl(url)) {
       setError({
         message:
@@ -357,6 +404,7 @@ function ImportForm({
       setError(null);
       onImported();
     } catch (caught) {
+      if (isCredentialInTextFieldError(caught)) setUrl("");
       const repositoryId =
         caught instanceof RepositoryRequestError &&
         typeof caught.body.repositoryId === "string"
@@ -371,58 +419,90 @@ function ImportForm({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Import a repository</CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle>Import a repository</CardTitle>
+          <div
+            ref={sourceGroupRef}
+            role="radiogroup"
+            aria-label="Repository source"
+            className="inline-flex rounded-md border border-border p-0.5"
+          >
+            {SOURCES.map((value, index) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={source === value}
+                tabIndex={source === value ? 0 : -1}
+                onKeyDown={(event) => onSourceKeyDown(event, index)}
+                onClick={() => setSource(value)}
+                className={
+                  source === value
+                    ? "rounded px-2.5 py-1 text-[13px] font-medium bg-secondary text-foreground"
+                    : "rounded px-2.5 py-1 text-[13px] text-muted-foreground hover:text-foreground"
+                }
+              >
+                {value === "public" ? "Public" : "Private"}
+              </button>
+            ))}
+          </div>
+        </div>
         <CardDescription>
-          Public GitHub repositories only. The default branch is cloned at depth
-          1.
+          {source === "public"
+            ? "Public GitHub repositories, imported without credentials. The default branch is cloned at depth 1."
+            : "Private repositories, read through a GitHub connection from Settings. The default branch is cloned at depth 1."}
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form
-          onSubmit={submit}
-          className="flex flex-col gap-2 sm:flex-row sm:items-start"
-          noValidate
-        >
-          <div className="flex-1 space-y-1.5">
-            <label htmlFor="repository-url" className="sr-only">
-              GitHub repository URL
-            </label>
-            <input
-              id="repository-url"
-              type="url"
-              inputMode="url"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="https://github.com/owner/repository"
-              value={url}
-              maxLength={2048}
-              onChange={(event) => setUrl(event.target.value)}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "repository-url-error" : undefined}
-              className="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-            {error ? (
-              <p
-                id="repository-url-error"
-                role="alert"
-                className="text-[13px] text-destructive-text"
-              >
-                {error.message}{" "}
-                {error.repositoryId ? (
-                  <Link
-                    href={`/repositories/${error.repositoryId}`}
-                    className="font-medium underline underline-offset-2"
-                  >
-                    Open repository
-                  </Link>
-                ) : null}
-              </p>
-            ) : null}
-          </div>
-          <Button type="submit" disabled={submitting}>
-            {submitting ? "Importing…" : "Import"}
-          </Button>
-        </form>
+        {source === "private" ? (
+          <PrivateImportPanel projectId={projectId} onImported={onImported} />
+        ) : (
+          <form
+            onSubmit={submit}
+            className="flex flex-col gap-2 sm:flex-row sm:items-start"
+            noValidate
+          >
+            <div className="flex-1 space-y-1.5">
+              <label htmlFor="repository-url" className="sr-only">
+                GitHub repository URL
+              </label>
+              <input
+                id="repository-url"
+                type="url"
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://github.com/owner/repository"
+                value={url}
+                maxLength={2048}
+                onChange={(event) => setUrl(event.target.value)}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "repository-url-error" : undefined}
+                className="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              {error ? (
+                <p
+                  id="repository-url-error"
+                  role="alert"
+                  className="text-[13px] text-destructive-text"
+                >
+                  {error.message}{" "}
+                  {error.repositoryId ? (
+                    <Link
+                      href={`/repositories/${error.repositoryId}`}
+                      className="font-medium underline underline-offset-2"
+                    >
+                      Open repository
+                    </Link>
+                  ) : null}
+                </p>
+              ) : null}
+            </div>
+            <Button type="submit" disabled={submitting}>
+              {submitting ? "Importing…" : "Import"}
+            </Button>
+          </form>
+        )}
       </CardContent>
     </Card>
   );
@@ -448,7 +528,7 @@ function RepositoryList({
       <EmptyState
         icon={<FolderGit2 className="h-5 w-5" aria-hidden="true" />}
         title="No repositories in this project"
-        description="Import a public GitHub repository above. Its files appear here once the import finishes."
+        description="Import a GitHub repository above. Its files appear here once the import finishes."
       />
     );
   return (
@@ -473,6 +553,7 @@ function RepositoryList({
                   ) : null}
                 </div>
                 <div className="flex items-center gap-2">
+                  <AccessBadges repository={repository} />
                   {repository.currentSnapshot ? (
                     <span className="text-xs tabular-nums text-muted-foreground">
                       {formatFileCount(repository.currentSnapshot.fileCount)}

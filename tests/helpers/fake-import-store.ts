@@ -41,6 +41,10 @@ export function createFakeImportStore(
       rulesVersion: number;
     } | null;
     lifecycle?: "active" | "deleting";
+    /** ING-002: how the claimed repository reaches GitHub. */
+    access?:
+      | { mode: "anonymous" }
+      | { mode: "connection"; connectionId: string | null };
   } = {},
 ) {
   const repositoryId = randomUUID();
@@ -114,6 +118,7 @@ export function createFakeImportStore(
           canonicalUrl:
             options.canonicalUrl ?? "https://github.com/octo/fixture.git",
           storageId,
+          ...(options.access ? { access: options.access } : {}),
           currentSnapshot: state.currentSnapshot,
         },
       };

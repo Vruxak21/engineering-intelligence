@@ -1,5 +1,146 @@
 # State
 
+**ING-002: publication approved; final verification done (20 December 2026).** Visuals were approved by the owner, including the `/unlock` breadcrumb and "expiry unknown" fixes. T2-07 and T2-08 were deferred as non-blocking (backlog ING2-T-07, ING2-T-08). The gitleaks matches are confirmed to be the `main` commit ID. Re-authentication after the upgrade and the residual limitations are documented in `SETUP.md`. Publication record: `ING-002-remediation.md`, section 9 once published.
+
+### Previous checkpoint (ING-002 review remediation)
+
+**ING-002: review findings R-01 to R-16 and R-21 remediated and verified, the corrections reviewed, R-25 documented; awaiting publication approval (20 December 2026).**
+
+- **Report:** [`ING-002-remediation.md`](../reports/ING-002-remediation.md); status per finding also in section 8 of [`ING-002-review.md`](../reports/ING-002-review.md).
+- **R-01 (owner decision):** the session is split.
+  - The cookie half stays in the HttpOnly cookie.
+  - The binding half lives in Revfolio's `localStorage` and is sent as `x-revfolio-binding`.
+  - Fastify and Next.js both require both halves.
+  - Next.js forwards the last four same-name cookies.
+  - **Existing sessions must unlock again once.**
+- **Other fixes:**
+  - R-02: `autocomplete="off"` with honest wording.
+  - R-03: UTC formatting of owner-entered dates.
+  - R-04, R-05: token-version fencing.
+  - R-06: test mode only with `NODE_ENV=test` from the source entry points.
+  - R-07, R-08: the correct key is always accepted, and failures are counted synchronously.
+  - R-09 to R-16: UI, accessibility and atomic `updateConnection`.
+  - R-21: a refused revival answers `409 connection_changed`.
+- **Focused review of the corrections:** two fresh reviewers. Gaps found in R-01, R-02, R-06, R-15, R-16(a) and R-21 were fixed. Info items are in the backlog as `ING2-C-*`.
+- **Checks:**
+  - unit 546 + 5 skipped ×3;
+  - UI 79 ×3; formal 9;
+  - integration 85/85 ×3;
+  - Playwright 21 + 2 skipped ×2;
+  - real-stack E2E passed;
+  - static checks, audit and setup clean; gitleaks: the known false positive only;
+  - negative controls fail with each fix removed.
+- **Live check (P20):** not rerun. GitHub and Git token transport is unchanged.
+- **Open:** T2-07 and T2-08 (test stability) and the backlog Info items.
+- **Owner actions:**
+  - approve publication, or ask for more changes;
+  - delete `~/.revfolio-live/token` and revoke the live-check token.
+- **Separate work:** the `pnpm dev:up` / `dev:down` orchestrator is implemented in its own worktree (`chore/dev-orchestrator`). Testing it with real runs needs separate approval.
+- **Next:** publication approval. Do not commit, push, merge or start Phase 06.
+
+### Previous checkpoint (ING-002 formal review)
+
+**ING-002: T2-05 and T2-06 remediated and verified, and the formal code review is complete; awaiting remediation and publication decisions (20 December 2026).**
+
+- **T2-05:** recognizable GitHub tokens in non-credential fields (project name, URLs, connection label, batch owner and name, query) are refused with `400 credential_in_text_field` by an app-wide `preValidation` guard (`apps/api/src/credential-guard.ts`), and refused and cleared in the browser. Nothing is stored, echoed or logged.
+- **T2-06:** Git's HTTP 429 is classified `rate_limited` (still retried).
+- **Checks:**
+  - integration 81/81 ×3;
+  - unit 532 + 5 skipped in 4 of 6 runs; the other 2 hit T2-07;
+  - UI 57; formal 9; Playwright ×2; real-stack E2E passed;
+  - static checks and audit clean.
+  - One integration run was invalid (system sleep). One hit T2-08.
+- **Formal code review** ([`ING-002-review.md`](../reports/ING-002-review.md)): no Critical or High findings; 3 Medium, 13 Low and 10 Info. The Medium findings:
+  - R-01: the session cookie reaches other localhost ports;
+  - R-02: password managers may save the token;
+  - R-03: owner-entered expiry dates show a day early west of UTC.
+  - Nothing fixed.
+- **New testing findings:** T2-07 (hot-reload test under load) and T2-08 (F-03 suite-order dependence). Both are open.
+- **Owner actions:**
+  - decide on the review findings, T2-07 and T2-08;
+  - delete the live-check token file and revoke the token (the live check may optionally be rerun first);
+  - a separate request for `pnpm dev:up` / `dev:down` is at the planning stage, for its own branch.
+- **Next:** remediation or publication approval. Do not commit, push, merge or start Phase 06.
+
+### Previous checkpoint (ING-002 live check)
+
+**ING-002 formally tested and fully verified, including the owner's live GitHub check (4/4); awaiting formal code review approval (20 December 2026).**
+
+- **Live check (P20):** passed against github.com with a read-only fine-grained token. It confirmed:
+  - G2: the Git `extraHeader` authenticates with GitHub;
+  - G7: discovery lists only the granted repository, and the denied repository is refused by REST and by Git;
+  - G10: GitHub sends the expiry header;
+  - the push endpoint returns 403;
+  - import and an unchanged re-import succeed, with no trace in process arguments, storage or Git config.
+- **Open owner decisions:** T2-05 (a pasted token in free-text fields) and T2-06 (Git 429 reported as `network`).
+- **Next:** formal code review approval. Do not commit, push, merge or start Phase 06.
+
+### Previous checkpoint (ING-002 remediation)
+
+**ING-002 remediation of T2-01 to T2-04 complete; live GitHub check pending; awaiting formal code review approval (20 December 2026).**
+
+- **Branch:** `feat/ing-002-private-github-import`, uncommitted. The one production change in remediation: `classifyGitFailure` recognizes Git's bare-404 wording (T2-01).
+- **Resolved:**
+  - T2-02: the lifecycle test edits a copied source, never the checkout;
+  - T2-03: fixture Git calls take file-descriptor input and are bounded;
+  - T2-04: every-route 8-character leak scan; private-repository deletion; Git 429 retry.
+- **Results after remediation:**
+  - integration 81/81 ×3;
+  - unit 506 + 5 skipped ×3; UI 53; formal 9;
+  - real-stack E2E passed; Playwright 21 + 2 skipped ×2; condition C passed;
+  - audit clean.
+- **New findings needing owner decisions:**
+  - T2-05 (Low): a token pasted into a free-text field (label, project or repository name) is stored and echoed in plaintext;
+  - T2-06 (Info): a Git-level 429 is reported as `network`.
+- **Live check:** completed later the same day (4/4); see the checkpoint above.
+- **Next:** formal code review approval. Do not commit, push, merge or start Phase 06.
+
+[Testing report](../reports/ING-002-testing.md)
+
+### Previous checkpoint (ING-002 formal testing)
+
+**ING-002 formal testing complete; awaiting formal code review approval (20 December 2026).**
+
+- **Branch:** `feat/ing-002-private-github-import`, uncommitted, from `ef82374`. No production code changed during testing.
+- **Results, on isolated infrastructure only:**
+  - integration 79/79 ×4 after test-only fixes;
+  - real-stack browser E2E ×2;
+  - migration upgrade from `main` with a custom app role (DML-only grants, no `app` access for `ei_queue`);
+  - condition C ×3 (501 + 4 skipped);
+  - conditions A ×3 and B ×3 (one known intermittent failure);
+  - fresh frozen install;
+  - unit 502 + 3 skipped; UI 53; formal 9; Playwright 21 + 2 opt-in skips ×2;
+  - audit, gitleaks and trivy clean.
+- **Leak scans:** logs, `pg_dump`, storage, Git config, `ps` arguments, browser storage and job payloads: 0 hits. `ps -E` shows the Basic header to the same OS user, as documented in ADR 0007.
+- **Findings:** no Critical, High or Medium.
+  - Low T2-01: Git's bare 404 text is unclassified and becomes `internal` (production; GitHub's own text maps correctly).
+  - Low T2-02: the pre-existing `api-lifecycle` hot-reload timeout can leave `apps/api/src/main.ts` modified.
+  - Low T2-03: the pre-existing synchronous `hash-object` fixture hang.
+  - Low T2-04: coverage gaps (P12, P16, P09).
+- **Pending, owner:** the live GitHub check P20 (`docs/reports/ING-002-testing.md`, section 9). Decisions on T2-01 to T2-04.
+- **Next:** formal code review approval. Do not commit, push, merge or start Phase 06.
+
+[Testing report](../reports/ING-002-testing.md)
+
+### Previous checkpoint (ING-002 implemented)
+
+**ING-002 implemented; awaiting formal testing approval (19 December 2026).**
+
+- **What was built:** private GitHub repository import on branch `feat/ing-002-private-github-import` (uncommitted, from `ef82374`).
+  - Fine-grained PATs encrypted with AES-256-GCM, using an owner-only key file.
+  - Local access through an access-key file and HttpOnly sessions, covering the whole app except status.
+  - Multiple connections, paginated discovery, and batch import of up to 20.
+  - Disconnected repositories kept, with verified rebinding.
+  - Race-safe rotation and disconnect.
+  - Manual revocation instructions (Q6 deferred).
+- **Design record:** [ADR 0007](../decisions/0007-private-github-access.md).
+- **Checks:** typecheck, lint and format pass; unit 502 + 1 skipped; UI 53.
+- **Not run yet:** integration, Playwright and the owner's live check (G2, Git `extraHeader` with GitHub).
+- **Note:** an early wiring bug created `.local/secrets/access.key` in the checkout during a unit run. It is fixed, and the file was kept (it is a valid key).
+- **Next:** formal testing approval. Phase 06 (ING-003, ZIP and local folders) not started.
+
+### Previous checkpoint (Phase 04 complete)
+
 **ING-001 complete and published (19 December 2026); Phase 04 complete.** Implementation `d3e002aa026b2eb50d3af0415235c5ba01e1a0be` on `feat/ing-001-public-repo-import`, PR [#6](https://github.com/Vruxak21/engineering-intelligence/pull/6) squash-merged as `2c8cb45d208fcaecdbef3b15bf767a2c29cdac08`; local and remote `main` synchronized at that SHA (tree identical to the implementation commit). Fresh remote-clone verification of `d3e002a` passed: cache-free frozen install, build, typecheck, lint, format, setup, audit (no known vulnerabilities), unit 414 passed + 1 skipped ×3, UI 53/53, formal 9/9, Playwright 19/19, integration 51/51 with patched Git 2.56.1 (first integration attempt interrupted by a session end, rerun passed). Staged secret scan: one known commit-ID false positive only. Owner approved the visuals. 0 Critical/High/Medium findings open; deferred Info/Low items ING-R-* are in the backlog. Owner setup actions: rewrite the storage ownership marker as version 2 (`SETUP.md`), set `GIT_BINARY` to a patched Git, apply the three ING-001 migrations with `pnpm db:migrate:deploy`. Phase 05 not started; needs planning approval.
 
 ### Previous checkpoint (publication readiness)

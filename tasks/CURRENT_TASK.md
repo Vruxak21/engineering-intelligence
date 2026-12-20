@@ -1,4 +1,76 @@
-# Current task — none active (Phase 04 complete)
+# Current task — ING-002 (Phase 05, publication approved; publishing)
+
+**ING-002: publication approved and final verification done (20 December 2026).**
+
+- **Visuals:** approved by the owner. T2-07 and T2-08 are deferred (backlog).
+- **Publication:** follow `docs/technical/GIT_WORKFLOW.md` (commit, PR, fresh remote clone, merge, completion records, sync `main`). The dev orchestrator stays on its own branch.
+- **Next after publication:** Phase 06 needs separate approval. Do not start it.
+
+### Previous checkpoint (ING-002 review remediation)
+
+
+**ING-002: review findings R-01 to R-16 and R-21 remediated and verified; corrections reviewed (20 December 2026).**
+
+- **Report:** [`ING-002-remediation.md`](../docs/reports/ING-002-remediation.md).
+- **Upgrade note:** the session secret changed format (split session, R-01). Existing sessions must unlock again once.
+- **Owner actions:**
+  - approve publication, or ask for more changes;
+  - delete the live-check token file and revoke the token.
+- **Open:** T2-07 and T2-08, and the Info items in `tasks/BACKLOG.md`.
+- **Next:** publication approval. Do not commit, push, merge or start Phase 06 (ING-003).
+
+### Previous checkpoint (ING-002 formal review)
+
+**ING-002: T2-05 and T2-06 remediated and verified; formal code review complete (20 December 2026).**
+
+- **Review:** [`ING-002-review.md`](../docs/reports/ING-002-review.md). No Critical or High; 3 Medium (R-01 to R-03), 13 Low and 10 Info. Nothing fixed.
+- **Testing:** [`ING-002-testing.md`](../docs/reports/ING-002-testing.md), section 14. T2-07 and T2-08 are new open test-stability findings.
+- **Owner actions:**
+  - decide which review findings, and whether T2-07 and T2-08, to remediate;
+  - delete the live-check token file and revoke the token.
+- **Next:** remediation or publication approval. Do not commit, push, merge or start Phase 06 (ING-003).
+
+### Previous checkpoint (ING-002 live check)
+
+**ING-002: remediation of T2-01 to T2-04 complete and verified (20 December 2026).**
+
+- **Live check (P20):** passed, 4/4, on 20 December 2026 ([testing report, section 9.1](../docs/reports/ING-002-testing.md#91-result-owner-run-20-december-2026)).
+- **Owner actions:**
+  - delete the token file and revoke the live-check token;
+  - decide on T2-05 and T2-06.
+- **Next:** formal code review approval. Do not commit, push, merge or start Phase 06 (ING-003).
+
+[Testing report](../docs/reports/ING-002-testing.md)
+
+### Previous checkpoint (ING-002 formal testing)
+
+**ING-002 — private GitHub repository import: formal testing complete (20 December 2026).**
+
+- **Status:** all approved test areas pass on isolated infrastructure. No production code changed in testing. No Critical, High or Medium findings; four Low findings, T2-01 to T2-04.
+- **Owner actions:**
+  - run the live GitHub check ([testing report, section 9](../docs/reports/ING-002-testing.md#9-owner-operated-live-github-verification-p20-q7));
+  - decide on T2-01 to T2-04.
+- **Next:** formal code review approval. Do not commit, push, merge or start Phase 06 (ING-003).
+
+[Testing report](../docs/reports/ING-002-testing.md)
+
+### Previous checkpoint (ING-002 implemented)
+
+**ING-002 — private GitHub repository import: implementation complete (19 December 2026).**
+
+- **Branch and approvals:** branch `feat/ing-002-private-github-import`, from `ef8237401b8b41cbdac42d5cfd9d2df5e32548e7`, uncommitted. The plan was approved with Q1–Q13, and local access (access-key file plus sessions, covering the whole app except status) had its own focused approval.
+- **Checks run:** typecheck, lint and format pass; unit and UI tests pass. Integration, Playwright and the owner's live GitHub check (Q7) have not been run yet.
+- **Next:** formal testing approval. Do not commit, push, merge or start Phase 06 (ING-003).
+- **Owner setup after approval:** run `pnpm db:migrate:deploy` (migration `20261219120000_ing_002_private_github`), restart the API (it creates `.local/secrets/access.key` if it is missing), then run `pnpm auth:key` and unlock at `/unlock`.
+
+[Plan](../docs/reports/ING-002-plan.md) · [Implementation](../docs/reports/ING-002-implementation.md) · [ADR 0007](../docs/decisions/0007-private-github-access.md)
+
+### Previous checkpoint (ING-002 planning)
+
+ING-002 plan written on 19 December 2026 and approved the same day.
+
+### Previous checkpoint (Phase 04 complete)
+
 
 `ING-001` is complete and published on `main` (implementation `d3e002aa026b2eb50d3af0415235c5ba01e1a0be`, PR [#6](https://github.com/Vruxak21/engineering-intelligence/pull/6), squash merge `2c8cb45d208fcaecdbef3b15bf767a2c29cdac08`, 19 December 2026). Phase 04 is complete.
 

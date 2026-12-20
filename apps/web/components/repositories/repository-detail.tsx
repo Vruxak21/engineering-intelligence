@@ -33,6 +33,7 @@ import {
   ImportProgress,
   RepositoryStatusBadge,
 } from "@/components/repositories/repository-status";
+import { AccessBadges, RebindPanel } from "@/components/github/private-import";
 import {
   LiveAnnouncer,
   usePolling,
@@ -218,6 +219,7 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
             {fullName}
           </h1>
           <RepositoryStatusBadge status={repository.status} />
+          <AccessBadges repository={repository} />
           {repository.archived ? (
             <Badge variant="warning">Archived</Badge>
           ) : null}
@@ -243,6 +245,9 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
           <AlertTitle>Action failed</AlertTitle>
           <AlertDescription>{actionError}</AlertDescription>
         </Alert>
+      ) : null}
+      {repository.status !== "deleting" ? (
+        <RebindPanel repository={repository} onRebound={() => void load()} />
       ) : null}
       {pollError ? (
         <Alert variant="warning" role="status">

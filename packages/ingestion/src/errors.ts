@@ -19,6 +19,12 @@ export const IMPORT_ERROR_CODES = [
   "worker_lost",
   "enqueue_failed",
   "storage_unverified",
+  // ING-002: private repositories fetched with a GitHub connection.
+  "credential_invalid",
+  "credential_expired",
+  "credential_unavailable",
+  "connection_missing",
+  "access_denied",
   "internal",
 ] as const;
 
@@ -34,7 +40,7 @@ const TRANSIENT = new Set<ImportErrorCode>([
 
 export const IMPORT_ERROR_MESSAGES: Record<ImportErrorCode, string> = {
   not_found_or_private:
-    "The repository was not found or is not public. Only public GitHub repositories can be imported.",
+    "The repository was not found or is not public. To import a private repository, add a GitHub connection in Settings and import it from that connection.",
   repository_moved:
     "GitHub reports that this repository has moved or been renamed. Import it using its current URL.",
   empty_repository: "The repository has no commits on its default branch.",
@@ -55,6 +61,16 @@ export const IMPORT_ERROR_MESSAGES: Record<ImportErrorCode, string> = {
   enqueue_failed: "The import could not be scheduled.",
   storage_unverified:
     "Repository storage does not belong to this database, so imports are paused. See SETUP.md (repository storage ownership).",
+  credential_invalid:
+    "GitHub rejected the connection's token. It may have been revoked or expired. Replace the token in Settings.",
+  credential_expired:
+    "The connection's token has expired. Replace the token in Settings.",
+  credential_unavailable:
+    "The connection's token could not be read because the credential key file is missing, changed or insecure. See SETUP.md (GitHub connections).",
+  connection_missing:
+    "This private repository has no GitHub connection. Reconnect it to a connection that can read it.",
+  access_denied:
+    "The connection's token cannot read this repository. Check the token's repository access and permissions (Contents and Metadata: read-only), or an organisation approval may be pending.",
   internal: "The import failed because of an internal error.",
 };
 

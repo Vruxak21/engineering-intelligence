@@ -9,6 +9,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RepositoriesView } from "@/components/repositories/repositories-view";
 import { RepositoryDetail } from "@/components/repositories/repository-detail";
+import {
+  CREDENTIAL_IN_TEXT_FIELD_MESSAGE,
+  looksLikeGitHubCredential,
+} from "@/lib/credential-text";
 import type {
   ImportSummary,
   Repository,
@@ -65,6 +69,8 @@ function repository(overrides: Partial<Repository> = {}): Repository {
     archived: false,
     remoteSizeKb: 10,
     status: "importing",
+    access: { state: "anonymous", connectionId: null, connectionLabel: null },
+    visibility: "public",
     currentSnapshot: null,
     latestImport: importSummary(),
     createdAt: "2026-12-18T00:00:00Z",
@@ -904,5 +910,105 @@ describe("live updates and races (ING-001 review C-1 to C-10)", () => {
     await waitFor(() =>
       expect(region).toHaveTextContent("octo/fixture: Ready."),
     );
+  });
+});
+
+describe("credentials in text fields (T2-05)", () => {
+  // Built at run time; neither is a real credential.
+  const FINE_GRAINED = `github_pat_11${"Ui7_".repeat(15)}`;
+  const CLASSIC = `ghp_${"Ui7".repeat(12)}`;
+
+  function projects(created: unknown[] = []) {
+    return mockFetch((url, init) => {
+      if (url === "/api/projects" && init.method === "POST") {
+        created.push(init.body);
+        return {
+          status: 400,
+          body: {
+            error: {
+              code: "credential_in_text_field",
+              message: CREDENTIAL_IN_TEXT_FIELD_MESSAGE,
+            },
+          },
+        };
+      }
+      if (url === "/api/projects")
+        return { status: 200, body: { projects: [PROJECT] } };
+      if (url.endsWith("/repositories") && init.method === "POST") {
+        created.push(init.body);
+        return undefined;
+      }
+      if (url.endsWith("/repositories"))
+        return { status: 200, body: { repositories: [] } };
+      return undefined;
+    });
+  }
+
+  it("refuses a token typed as a project name in the browser and clears the field", async () => {
+    const created: unknown[] = [];
+    projects(created);
+    render(<RepositoriesView />);
+    fireEvent.click(await screen.findByRole("button", { name: "New project" }));
+    await screen.findByRole("dialog");
+    const name = screen.getByLabelText("Project name");
+    fireEvent.change(name, { target: { value: `Team ${FINE_GRAINED}` } });
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    expect(
+      await screen.findByText(/This looks like a GitHub token/),
+    ).toBeInTheDocument();
+    expect(name).toHaveValue("");
+    expect(created).toEqual([]);
+  });
+
+  it("clears the project name when the server refuses it as a credential", async () => {
+    const created: unknown[] = [];
+    projects(created);
+    render(<RepositoriesView />);
+    fireEvent.click(await screen.findByRole("button", { name: "New project" }));
+    await screen.findByRole("dialog");
+    const name = screen.getByLabelText("Project name");
+    fireEvent.change(name, { target: { value: "Ordinary name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    expect(
+      await screen.findByText(/This looks like a GitHub token/),
+    ).toBeInTheDocument();
+    expect(name).toHaveValue("");
+    expect(created).toHaveLength(1);
+  });
+
+  it("refuses a token inside a repository URL in the browser and clears the field", async () => {
+    const created: unknown[] = [];
+    projects(created);
+    render(<RepositoriesView />);
+    const input = await screen.findByLabelText("GitHub repository URL");
+    fireEvent.change(input, {
+      target: { value: `https://github.com/octo/${CLASSIC}` },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This looks like a GitHub token",
+    );
+    expect(input).toHaveValue("");
+    expect(created).toEqual([]);
+    expect(document.body.innerHTML).not.toContain(CLASSIC.slice(4));
+  });
+
+  it("recognizes the same values as the API", async () => {
+    const { containsGitHubCredential } =
+      await import("../../packages/ingestion/src/credentials.ts");
+    for (const value of [
+      FINE_GRAINED,
+      CLASSIC,
+      `gho_${"Ui7".repeat(12)}`,
+      `ghu_${"Ui7".repeat(12)}`,
+      `ghs_${"Ui7".repeat(12)}`,
+      `ghr_${"Ui7".repeat(12)}`,
+      "ghp_test",
+      "github_pat_short",
+      "https://github.com/octo/hello",
+    ])
+      expect(looksLikeGitHubCredential(value), value).toBe(
+        containsGitHubCredential(value),
+      );
   });
 });

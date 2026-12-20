@@ -34,6 +34,36 @@ See [ADR 0006](../decisions/0006-repository-import.md).
 - `/repositories` offers project selection and creation, the import form, and the list with progress.
 - `/repositories/[id]` shows metadata, progress with cancel, re-import, import history, the paginated file table, and deletion with typed confirmation.
 
+## Private repositories and local access (ING-002)
+
+See [ADR 0007](../decisions/0007-private-github-access.md).
+
+**Access:**
+
+- `apps/api/src/local-auth.ts` registers a fail-closed `onRequest` session check, plus the session routes, backed by `packages/database/src/local-sessions.ts`.
+- Sessions have two halves (review R-01). `apps/web/lib/backend-proxy.ts` forwards the `revfolio_session` cookie half(s) as `x-revfolio-session` together with the binding half the page sends as `x-revfolio-binding`, and forwards no session without both.
+- `apps/web/lib/session-proxy.ts` sets and clears the HttpOnly cookie and hands the binding half to the page; `apps/web/lib/repository-client.ts` keeps it in `localStorage` and sends it on every API call. `/unlock` collects the access key.
+
+**Credentials:**
+
+- `packages/storage/src/secret-file.ts` loads the owner-only key files.
+- `packages/ingestion/src/credentials.ts` holds token format checks, AES-256-GCM and the Git Basic header.
+- `packages/ingestion/src/credential-vault.ts` decrypts against `packages/database/src/github-connections.ts`.
+- `packages/ingestion/src/github-api.ts` is the bounded REST client (user, repository list with `Link` paging, repository access).
+- `apps/api/src/github-routes.ts` exposes connections, discovery, batch import and rebinding.
+
+**Imports:**
+
+- `claimImport` returns the repository's access mode.
+- For `connection` repositories, `runRepositoryImport` resolves the credential through the worker's vault before `ls-remote`, then passes it to `ls-remote`, metadata and `clone`.
+- A rejected token marks the connection invalid.
+
+**Web:**
+
+- Settings has GitHub connections and Session cards.
+- `/repositories` has a Public/Private source switch, a connection picker, URL import, and a discovery dialog with batch selection.
+- Repository pages show Private and Disconnected badges and a rebind panel.
+
 ## Planned data flows (Phase 04+)
 Import validates source, authenticates with least privilege, fetches Git objects without executing project code, parses supported files, stores content-addressed chunks and revision mappings, builds indexes, then publishes ready revision. Poll refs with backoff; compare old/new SHA; update changed/deleted files, preserve history per policy, publish atomically. Chat authorizes sources before hybrid search; query planner uses keyword/vector/Git/graph tools as needed; cite immutable SHA/path/line or transcript time. Local model default; optional external provider only with informed authorization.
 

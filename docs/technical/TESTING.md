@@ -96,3 +96,111 @@ Worker source and compiled entry points must handle SIGINT and SIGTERM, emit rea
 Set `ING_MEASUREMENTS_FILE=/absolute/path.json` to record its timings. The integration config runs files serially (`fileParallelism: false`): the infrastructure suite's real worker processes also consume the repository queues and must not overlap the pipeline suite.
 
 Fixture tests need a local Git; they use `TEST_GIT_BINARY` or the system Git. They may skip the version gate only together with `file://` remotes.
+
+## ING-002 suites
+
+- **T2-05 and T2-06 regression coverage (20 December 2026):**
+  - `tests/ing002-api.test.ts`: the every-route scan requires token-shaped text to be refused, and a dedicated block sends six token kinds through every non-credential field, checking that nothing is stored, echoed or logged;
+  - `tests/ing002-credentials.test.ts`: detector positives and negatives, and Git 429 classified `rate_limited`;
+  - `tests/ing002-pipeline.test.ts`: a Git 429 must be `rate_limited` and retried to success;
+  - `tests/web/repositories.test.tsx` and `tests/e2e/ing-002.spec.ts`: the browser refuses and clears a pasted token, and the web and API detectors agree.
+- **Known test-stability issues (open):** T2-07 (the hot-reload lifecycle test can miss its 5 s restart window under full-suite load) and T2-08 (`ingestion-pipeline` F-03 assumes it is the first suite to use the harness data directory). See `docs/reports/ING-002-testing.md`, section 10. Run long integration suites with `caffeinate -i` on macOS laptops.
+
+**Unit suite (`pnpm test`):**
+
+- **`tests/ing002-credentials.test.ts`:**
+  - key-file checks: creation, no replacement, missing, symlink, permissions, directory and content;
+  - token format;
+  - AES-256-GCM round trip, binding to connection, installation and key, and tamper detection;
+  - the vault: key creation only without ciphertext, and fixed error codes;
+  - the GitHub client: failure classification, retry time, expiry header, `Link` paging restrictions, bearer header with no redirects, and exact-name matching;
+  - the Git header environment and failure classification.
+- **`tests/ing002-git-auth.test.ts`:** authenticated `ls-remote` and bare clone through a local `git http-backend` that requires Basic credentials (`tests/helpers/git-http-fixture.ts`). Also:
+  - process-table sampling during the clone, with no token in arguments;
+  - a scan of every file of the clone and its `config` for the token or its Basic encoding;
+  - rejected-token and no-token classification;
+  - refusal of loopback HTTP remotes without the test flag.
+- **`tests/ing002-api.test.ts`:**
+  - the fail-closed session check and public routes;
+  - unlock, sign-out, sign-out everywhere and unlock throttling;
+  - connection routes, with responses scanned for token material and checked against the field allowlist;
+  - classic-token refusal, account mismatch on replacement, the in-use and changed mappings, and invalid marking;
+  - rate limits, vault failures, batch re-checks with early stop, the batch limit, private import, and rebinding rules.
+- **`tests/ingestion-import-job.test.ts` (ING-002 block):**
+  - a disconnected repository is never fetched;
+  - a private import fails without a credential resolver;
+  - the credential is passed to `ls-remote`, metadata and the clone;
+  - a rejected token is reported without being logged.
+
+The ING-001 API tests send a test session through `tests/helpers/test-auth.ts`.
+
+**Web tests (`tests/ing002-web-session.test.ts`, web-tests tsconfig):**
+
+- the session secret is moved into an HttpOnly `SameSite=Strict` cookie and removed from the body;
+- unlock failures set no cookie, and a malformed session from the API is refused;
+- the cookie is cleared even when the API is down;
+- only a well-formed cookie is forwarded, and client session headers are not;
+- the post-unlock redirect stays on the same origin.
+
+**Integration (`tests/ing002-integration.test.ts`, isolated harness only):**
+
+- ciphertext-only storage;
+- label uniqueness;
+- the anonymous-with-connection CHECK;
+- the computed expired status;
+- the access mode on claim;
+- replace and disconnect refused while imports are active;
+- token-version changes;
+- disconnected repositories never imported anonymously;
+- invalid or expired connections refused;
+- 10 concurrent rounds each of re-import against disconnect and re-import against rotation;
+- rebinding rules;
+- session hashing, key binding, idle and absolute expiry, and sign-out everywhere;
+- a `pg_dump` and a scan of every `app` and `pgboss` table for token text.
+
+**Playwright (`tests/e2e/ing-002.spec.ts`):**
+
+- the unlock redirect and a wrong key;
+- the HttpOnly cookie;
+- adding a connection, including refusing a classic token;
+- discovery and a 2-repository batch import;
+- the Private badges;
+- a typed disconnect leading to Disconnected badges;
+- browser storage and page HTML free of the token and the session;
+- the token sent exactly once;
+- sign-out;
+- axe checks on each page.
+
+The ING-001 spec uses a test session cookie. Both specs share `tests/e2e/memory-store.ts`.
+
+**Real-stack pipeline (`tests/ing002-pipeline.test.ts`, isolated harness only):**
+
+- the production worker, PostgreSQL and pg-boss, and patched Git against a loopback `git http-backend` with Basic authentication (`tests/helpers/git-http-fixture.ts`, `githubNotFound`);
+- a loopback fake GitHub REST API (`tests/helpers/fake-github-api.ts`);
+- private import, re-import and concurrent imports;
+- metadata rate limiting, `access_denied`, a missing key file, tampered ciphertext, revoked and expired tokens, disconnect and rebinding;
+- 250-repository pagination;
+- `ps` argument sampling, and leak scans of storage, `app` and `pgboss` tables, and logs.
+
+It uses its own temporary storage root and clears connections before and after the suite, because the vault refuses ciphertext under mixed keys. `ING_MEASUREMENTS_FILE` records timings and process-table samples.
+
+**Real-stack browser E2E (`tests/e2e/ing-002-real.spec.ts`, opt-in):**
+
+- skipped unless `ING002_E2E_REAL=1` with `ING002_E2E_API_PORT`, `ING002_E2E_SECRETS_FILE` (`0600` JSON with a scratch access key and test-only tokens) and `ING002_E2E_CONTROL_URL`;
+- an operator-run driver starts an isolated database, the API and worker from their source entry points (`EI_TEST_MODE=1` with `NODE_ENV=test`, scratch key files; since review R-06 the built entry points refuse test mode, which the driver checks first) and the loopback servers;
+- the flow covers unlock, connect, discover, import, re-import, revocation, token replacement, disconnect, rebinding and a browser-storage scan.
+
+**Remediation additions (20 December 2026):**
+
+- `tests/ing002-api.test.ts` reads Fastify's route table, sends hostile requests to every route (29), and scans every response and log for every 8-character window of the token. The route count is pinned, so a new route fails the test until it gets cases.
+- `tests/ing002-pipeline.test.ts` covers private-repository deletion, connected and disconnected, and a Git-level 429 on a private clone (`git-http-fixture` `failNext`).
+- `tests/ing002-git-auth.test.ts` and `tests/ing002-credentials.test.ts` cover Git's bare-404 wording.
+- `tests/git-fixture.test.ts` covers the fixture's file-descriptor input and its bounded commands (`createGitFixture(prefix, { timeoutMs })`, default 60 s).
+- `tests/api-lifecycle.test.ts` copies the API source into each test workspace. The hot-reload test edits only that copy, never the checkout.
+
+**Live check (Q7, owner-operated, `tests/ing002-live.test.ts`, opt-in):**
+
+- skipped unless `ING002_LIVE=1`, `GIT_BINARY`, `ING002_LIVE_TOKEN_FILE` (an owner-only `0600` file), `ING002_LIVE_REPOSITORY` (granted) and `ING002_LIVE_DENIED_REPOSITORY` (a private repository not granted) are set; `ING002_LIVE_EXPECTED_PRIVATE_COUNT` and `ING002_LIVE_MAX_EXPIRY_DAYS` are optional;
+- checks identity and the expiry header; REST and Git isolation against the denied repository; a read-only probe of the push endpoint; and an authenticated import, re-import and no-trace checks;
+- prints only booleans, counts, statuses and error codes;
+- step-by-step instructions are in `docs/reports/ING-002-testing.md`, section 9.

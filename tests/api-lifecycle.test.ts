@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -30,8 +31,10 @@ const INFRASTRUCTURE_URLS = [
  * relative to its own location. A developer's (possibly unreachable) infrastructure
  * configuration there makes the dev API wait for the database before listening, so
  * these launcher tests run in a test-owned workspace without those files. The launcher
- * is copied rather than linked, because Node resolves a linked entry script to its real
- * path; the API source is linked so the real code and its dependencies run.
+ * and the API source are copied, never linked: Node resolves a linked entry script to its
+ * real path, and the hot-reload test edits the source, which must never touch the
+ * checkout (T2-02). Only the API's dependency directory is linked, so the real
+ * dependencies run (pnpm refuses a linked root node_modules).
  */
 function apiWorkspace() {
   const workspace = mkdtempSync(join(tmpdir(), "api-wrapper-"));
@@ -45,7 +48,13 @@ function apiWorkspace() {
     "scripts/api.mjs",
   ])
     copyFileSync(resolve(file), join(workspace, file));
-  symlinkSync(resolve("apps/api/src"), join(workspace, "apps/api/src"));
+  cpSync(resolve("apps/api/src"), join(workspace, "apps/api/src"), {
+    recursive: true,
+  });
+  symlinkSync(
+    resolve("apps/api/node_modules"),
+    join(workspace, "apps/api/node_modules"),
+  );
   for (const envFile of [".local/infra.env", ".env"])
     expect(existsSync(join(workspace, envFile))).toBe(false);
   return workspace;
@@ -145,65 +154,72 @@ it("pnpm dev:api exits nonzero when the test-owned port is occupied", async () =
   }
 });
 
-it("pnpm dev:api starts hot reload and cleans up on SIGTERM", async () => {
-  const port = await freePort();
-  const child = spawn("pnpm", ["dev:api"], {
-    cwd: apiWorkspace(),
-    env: launcherEnv(String(port)),
-    detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const sourceUrl = new URL("../apps/api/src/main.ts", import.meta.url);
-  const originalSource = await readFile(sourceUrl, "utf8");
-  let listeningCount = 0;
-
-  const listening = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error("API did not announce initial startup")),
-      5000,
-    );
-    child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk) => {
-      listeningCount +=
-        chunk.toString().split('"event":"listening"').length - 1;
-      if (listeningCount >= 1) {
-        clearTimeout(timer);
-        resolve();
-      }
+// The application must announce startup, restart after an edit and exit, each within
+// 5 s; the test's own limit covers all three windows plus process start-up (T2-02).
+it(
+  "pnpm dev:api starts hot reload and cleans up on SIGTERM",
+  { timeout: 20_000 },
+  async () => {
+    const port = await freePort();
+    const workspace = apiWorkspace();
+    const child = spawn("pnpm", ["dev:api"], {
+      cwd: workspace,
+      env: launcherEnv(String(port)),
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
     });
-  });
+    // The workspace's own copy of the source; the checkout is never edited.
+    const sourcePath = join(workspace, "apps/api/src/main.ts");
+    const originalSource = await readFile(sourcePath, "utf8");
+    let listeningCount = 0;
 
-  try {
-    await listening;
-    await writeFile(sourceUrl, `${originalSource}\n`);
-    await new Promise<void>((resolve, reject) => {
+    const listening = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
-        () => reject(new Error("API hot reload did not restart")),
+        () => reject(new Error("API did not announce initial startup")),
         5000,
       );
+      child.stdout?.setEncoding("utf8");
       child.stdout?.on("data", (chunk) => {
         listeningCount +=
           chunk.toString().split('"event":"listening"').length - 1;
-        if (listeningCount >= 2) {
+        if (listeningCount >= 1) {
           clearTimeout(timer);
           resolve();
         }
       });
     });
-  } finally {
-    await writeFile(sourceUrl, originalSource);
-    try {
-      process.kill(-child.pid!, "SIGTERM");
-    } catch {
-      if (child.exitCode === null) child.kill("SIGTERM");
-    }
-    await exitWithin(child, 5000).catch(() => {
-      if (child.exitCode === null) child.kill("SIGKILL");
-    });
-  }
 
-  expect(listeningCount).toBeGreaterThanOrEqual(2);
-});
+    try {
+      await listening;
+      await writeFile(sourcePath, `${originalSource}\n`);
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error("API hot reload did not restart")),
+          5000,
+        );
+        child.stdout?.on("data", (chunk) => {
+          listeningCount +=
+            chunk.toString().split('"event":"listening"').length - 1;
+          if (listeningCount >= 2) {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+      });
+    } finally {
+      try {
+        process.kill(-child.pid!, "SIGTERM");
+      } catch {
+        if (child.exitCode === null) child.kill("SIGTERM");
+      }
+      await exitWithin(child, 5000).catch(() => {
+        if (child.exitCode === null) child.kill("SIGKILL");
+      });
+    }
+
+    expect(listeningCount).toBeGreaterThanOrEqual(2);
+  },
+);
 
 it("API readiness clears its deadline timer before SIGTERM shutdown", async () => {
   const port = await freePort();

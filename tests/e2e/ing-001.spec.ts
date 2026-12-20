@@ -1,217 +1,20 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import net from "node:net";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { createApp } from "../../apps/api/src/app";
-import type { RepositoryApiStore } from "../../apps/api/src/repository-routes";
+import { createMemoryStore } from "./memory-store";
+import {
+  TEST_SESSION_BINDING,
+  TEST_SESSION_COOKIE,
+  testAuth,
+} from "../helpers/test-auth";
 
 /**
  * ING-001 end-to-end: browser -> Next.js route handlers (request guard) -> real Fastify app
  * (request guard + routes) -> in-memory store. Git and PostgreSQL are covered by the
  * ingestion and integration suites; this spec exercises the HTTP boundaries and the UI.
  */
-
-type Json = Record<string, unknown>;
-
-function createMemoryStore() {
-  const projects: Json[] = [];
-  const repositories = new Map<string, Json>();
-  const files: Json[] = [
-    {
-      ordinal: 0,
-      path: "src/index.ts",
-      pathUtf8: true,
-      objectType: "blob",
-      objectSha: "a".repeat(40),
-      mode: "100644",
-      sizeBytes: 120,
-      included: true,
-      exclusionReason: null,
-      language: "typescript",
-    },
-    {
-      ordinal: 1,
-      path: ".env",
-      pathUtf8: true,
-      objectType: "blob",
-      objectSha: "b".repeat(40),
-      mode: "100644",
-      sizeBytes: 20,
-      included: false,
-      exclusionReason: "sensitive",
-      language: null,
-    },
-    {
-      ordinal: 2,
-      path: "bad\\xff.ts",
-      pathUtf8: false,
-      objectType: "blob",
-      objectSha: "c".repeat(40),
-      mode: "100644",
-      sizeBytes: 3,
-      included: false,
-      exclusionReason: "invalid_path",
-      language: null,
-    },
-    {
-      ordinal: 3,
-      path: "vendor-sub",
-      pathUtf8: true,
-      objectType: "commit",
-      objectSha: "d".repeat(40),
-      mode: "160000",
-      sizeBytes: null,
-      included: false,
-      exclusionReason: "submodule",
-      language: null,
-    },
-  ];
-  const now = () => new Date().toISOString();
-
-  function importSummary(
-    repositoryId: string,
-    status: string,
-    progress: number,
-  ): Json {
-    return {
-      id: randomUUID(),
-      repositoryId,
-      status,
-      phase: status === "succeeded" ? "done" : "cloning",
-      progressPercent: progress,
-      receivedBytes: 0,
-      filesDiscovered: 0,
-      attempt: 1,
-      maxAttempts: 3,
-      errorCode: null,
-      errorMessage: null,
-      commitSha: status === "succeeded" ? "e".repeat(40) : null,
-      unchanged: false,
-      requestedAt: now(),
-      startedAt: now(),
-      finishedAt: status === "succeeded" ? now() : null,
-    };
-  }
-
-  const store = {
-    listProjects: async () => projects,
-    createProject: async (name: string) => {
-      if (
-        projects.some(
-          (project) =>
-            String(project.name).toLowerCase() === name.toLowerCase(),
-        )
-      )
-        return { ok: false, reason: "duplicate" };
-      const project = {
-        id: randomUUID(),
-        name,
-        repositoryCount: 0,
-        createdAt: now(),
-      };
-      projects.push(project);
-      return { ok: true, project };
-    },
-    deleteProject: async () => "deleted",
-    listRepositories: async (projectId: string) =>
-      projects.some((project) => project.id === projectId)
-        ? [...repositories.values()].filter(
-            (repository) => repository.projectId === projectId,
-          )
-        : null,
-    getRepository: async (id: string) => repositories.get(id) ?? null,
-    createRepositoryWithImport: async (input: {
-      projectId: string;
-      owner: string;
-      name: string;
-      nameKey: string;
-    }) => {
-      const existing = [...repositories.values()].find(
-        (repository) =>
-          repository.projectId === input.projectId &&
-          String(repository.name).toLowerCase() === input.nameKey,
-      );
-      if (existing)
-        return {
-          ok: false,
-          reason: "duplicate",
-          repositoryId: existing.id,
-          deleting: false,
-        };
-      const id = randomUUID();
-      const latestImport = importSummary(id, "running", 35);
-      repositories.set(id, {
-        id,
-        projectId: input.projectId,
-        provider: "github",
-        owner: input.owner,
-        name: input.name,
-        webUrl: `https://github.com/${input.owner}/${input.name}`,
-        defaultBranch: "main",
-        description: "<script>window.__pwned = true</script>",
-        archived: false,
-        remoteSizeKb: 1,
-        status: "importing",
-        currentSnapshot: null,
-        latestImport,
-        createdAt: now(),
-        updatedAt: now(),
-      });
-      return { ok: true, repositoryId: id, importId: latestImport.id };
-    },
-    requestImport: async () => ({
-      ok: false,
-      reason: "active_exists",
-      importId: "",
-    }),
-    markEnqueued: async () => undefined,
-    getImport: async () => null,
-    listImports: async (id: string) =>
-      [repositories.get(id)?.latestImport].filter(Boolean),
-    requestCancel: async () => "cancel_requested",
-    listFiles: async (id: string) => {
-      const repository = repositories.get(id);
-      if (!repository) return { ok: false, reason: "not_found" };
-      if (!repository.currentSnapshot)
-        return { ok: false, reason: "no_snapshot" };
-      return {
-        ok: true,
-        snapshot: repository.currentSnapshot,
-        files,
-        nextCursor: null,
-      };
-    },
-    requestDelete: async (id: string) => {
-      if (!repositories.delete(id)) return "not_found";
-      return "accepted";
-    },
-  };
-
-  function completeImports() {
-    for (const repository of repositories.values()) {
-      repository.status = "ready";
-      repository.latestImport = importSummary(
-        String(repository.id),
-        "succeeded",
-        100,
-      );
-      repository.currentSnapshot = {
-        id: randomUUID(),
-        commitSha: "e".repeat(40),
-        refName: "main",
-        rulesVersion: 1,
-        fileCount: files.length,
-        includedCount: 1,
-        excludedCount: 3,
-        includedBytes: 120,
-        publishedAt: now(),
-      };
-    }
-  }
-
-  return { store: store as unknown as RepositoryApiStore, completeImports };
-}
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -252,6 +55,8 @@ test.describe("ING-001 repository import UI and request boundaries", () => {
   test.beforeAll(async () => {
     memory = createMemoryStore();
     api = createApp({
+      // ING-002: the whole API requires a session; the browser gets a test session cookie.
+      auth: testAuth(),
       repositories: {
         store: memory.store,
         jobs: {
@@ -293,6 +98,16 @@ test.describe("ING-001 repository import UI and request boundaries", () => {
   test("creates a project, imports a repository, browses files and deletes it", async ({
     page,
   }) => {
+    // ING-002 R-01: a session is the HttpOnly cookie half plus the binding half that
+    // Revfolio's own page keeps in origin-scoped storage.
+    await page
+      .context()
+      .addCookies([
+        { name: "revfolio_session", value: TEST_SESSION_COOKIE, url: baseUrl },
+      ]);
+    await page.addInitScript((binding) => {
+      window.localStorage.setItem("revfolio.sessionBinding", binding);
+    }, TEST_SESSION_BINDING);
     const foreignRequests: string[] = [];
     page.on("request", (request) => {
       const url = request.url();
@@ -425,7 +240,12 @@ test.describe("ING-001 repository import UI and request boundaries", () => {
     );
     expect(directHost.status()).toBe(421);
 
-    const projects = await request.get(`${baseUrl}/api/projects`);
+    const projects = await request.get(`${baseUrl}/api/projects`, {
+      headers: {
+        cookie: `revfolio_session=${TEST_SESSION_COOKIE}`,
+        "x-revfolio-binding": TEST_SESSION_BINDING,
+      },
+    });
     expect(
       (
         (await projects.json()) as { projects: { name: string }[] }

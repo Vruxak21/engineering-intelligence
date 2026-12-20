@@ -33,7 +33,8 @@
     "infra:smoke": "node scripts/infra.mjs smoke",
     "test:integration": "node scripts/infra.mjs integration",
     "infra:backup": "node scripts/infra.mjs backup",
-    "infra:restore:test": "node scripts/infra.mjs restore-test"
+    "infra:restore:test": "node scripts/infra.mjs restore-test",
+    "auth:key": "node scripts/auth-key.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

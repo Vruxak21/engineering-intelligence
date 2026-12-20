@@ -4,13 +4,23 @@ import { createApiReadiness } from "./readiness.ts";
 import { createApiShutdown } from "./shutdown.ts";
 import { fileURLToPath } from "node:url";
 import { isAbsolute, resolve } from "node:path";
-import { importEnv, infrastructureEnv } from "@local/config";
 import {
+  importEnv,
+  infrastructureEnv,
+  securityEnv,
+  testModeRefusal,
+} from "@local/config";
+import {
+  createGitHubConnectionStore,
   createInfrastructureDatabase,
+  createLocalSessionStore,
   createRepositoryPool,
   createRepositoryStore,
   type InfrastructureDatabase,
 } from "@local/database";
+import { createCredentialVault, createGitHubClient } from "@local/ingestion";
+import { loadSecretFile } from "@local/storage";
+import { createLocalAuth } from "./local-auth.ts";
 import {
   createQueueReadinessChecker,
   createRepositoryJobQueue,
@@ -34,9 +44,25 @@ try {
   process.exitCode = 1;
 }
 
-if (port !== undefined) {
+// R-06: never run the test seams in normal operation.
+const testModeRefused = testModeRefusal(process.env, import.meta.url);
+if (testModeRefused) {
+  console.error(
+    JSON.stringify({
+      service: "api",
+      event: "startup_failed",
+      reason: "test_mode_refused",
+    }),
+  );
+  console.error(testModeRefused);
+  process.exitCode = 1;
+} else if (process.env.EI_TEST_MODE === "1")
+  console.warn(JSON.stringify({ service: "api", event: "test_mode_enabled" }));
+
+if (port !== undefined && !testModeRefused) {
   const env = infrastructureEnv(process.env);
   const importSettings = importEnv(process.env);
+  const security = securityEnv(process.env);
   let database: InfrastructureDatabase | undefined;
   let repositoryPool: ReturnType<typeof createRepositoryPool> | undefined;
   let repositoryJobs: RepositoryJobQueue | undefined;
@@ -98,11 +124,69 @@ if (port !== undefined) {
     deadlineMs: 3000,
   });
 
+  const keyPath = (value: string) =>
+    isAbsolute(value) ? value : resolve(repositoryRoot, value);
+  const repositoryStore = repositoryPool
+    ? createRepositoryStore(repositoryPool)
+    : undefined;
+  const connectionStore = repositoryPool
+    ? createGitHubConnectionStore(repositoryPool)
+    : undefined;
+  // ING-002 Q13: the access key is created on first start (owner-only file), then only read.
+  // Without a database there is no session store, so the key file is not touched at all.
+  const accessKeyFile = keyPath(security.accessKeyFile);
+  if (repositoryPool)
+    await loadSecretFile(accessKeyFile, { create: true }).catch(() => {
+      console.error(
+        JSON.stringify({ service: "api", event: "access_key_unavailable" }),
+      );
+    });
+  const auth = repositoryPool
+    ? createLocalAuth({
+        loadAccessKey: () => loadSecretFile(accessKeyFile, { create: false }),
+        sessions: createLocalSessionStore(repositoryPool),
+      })
+    : undefined;
+  const enqueueImport = async (importId: string) => {
+    try {
+      if (!jobs) throw new Error("queue unavailable");
+      await jobs.sendImport(importId);
+      await repositoryStore?.markEnqueued(importId);
+    } catch {
+      console.info(
+        JSON.stringify({ service: "api", event: "enqueue_deferred" }),
+      );
+    }
+  };
+  const credentialKeyFile = keyPath(security.credentialKeyFile);
+  const github =
+    repositoryStore && connectionStore
+      ? {
+          connections: connectionStore,
+          repositories: repositoryStore,
+          vault: createCredentialVault({
+            loadKey: (options: { create: boolean }) =>
+              loadSecretFile(credentialKeyFile, options),
+            store: connectionStore,
+            installationId: () => repositoryStore.getInstallationId(),
+          }),
+          github: createGitHubClient({
+            apiOrigin: security.testGitHubApiOrigin,
+          }),
+          enqueueImport,
+          maxAttempts: importSettings.IMPORT_MAX_ATTEMPTS,
+          log: (event: Record<string, string | number | boolean>) =>
+            console.info(JSON.stringify({ service: "api", ...event })),
+        }
+      : undefined;
+
   const app = createApp({
     readiness,
-    repositories: repositoryPool
+    auth,
+    github,
+    repositories: repositoryStore
       ? {
-          store: createRepositoryStore(repositoryPool),
+          store: repositoryStore,
           jobs: {
             sendImport: (importId) =>
               jobs

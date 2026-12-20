@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { accessSync, constants } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
-import type { ImportEnv } from "@local/config";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
+import type { ImportEnv, SecurityEnv } from "@local/config";
 import {
+  createGitHubConnectionStore,
   createRepositoryPool,
   createRepositoryStore,
   type RepositoryStore,
 } from "@local/database";
 import {
+  createCredentialVault,
   createGitRunner,
   createProcessGuard,
   DeletionBlockedError,
@@ -26,7 +28,7 @@ import {
   createRepositoryJobQueue,
   type RepositoryJobQueue,
 } from "@local/queue";
-import type { LocalStorage } from "@local/storage";
+import { loadSecretFile, type LocalStorage } from "@local/storage";
 
 /** Resolves the Git binary: explicit GIT_BINARY, else the first `git` on PATH. */
 export function resolveGitBinary(
@@ -64,6 +66,10 @@ export async function startRepositoryWorker(input: {
   queueDatabaseUrl: string;
   storage: LocalStorage;
   settings: ImportEnv;
+  /** ING-002: key-file location and test-only endpoints. */
+  security: SecurityEnv;
+  /** Base for relative key-file paths (the repository root). */
+  repositoryRoot: string;
   workerId: string;
   isStopped: () => boolean;
 }): Promise<RepositoryWorker> {
@@ -73,6 +79,17 @@ export async function startRepositoryWorker(input: {
     statementTimeoutMs: 120_000,
   });
   const store: RepositoryStore = createRepositoryStore(pool);
+  const connections = createGitHubConnectionStore(pool);
+  const { security } = input;
+  const credentialKeyPath = isAbsolute(security.credentialKeyFile)
+    ? security.credentialKeyFile
+    : resolve(input.repositoryRoot, security.credentialKeyFile);
+  // The worker only decrypts: it never creates a key (create is always false here).
+  const vault = createCredentialVault({
+    loadKey: () => loadSecretFile(credentialKeyPath, { create: false }),
+    store: connections,
+    installationId: () => store.getInstallationId(),
+  });
   let jobs: RepositoryJobQueue | undefined;
   const shutdown = new AbortController();
   let maintenanceTimer: NodeJS.Timeout | undefined;
@@ -100,6 +117,9 @@ export async function startRepositoryWorker(input: {
           homeDirectory: gitHome,
           httpsProxy: settings.IMPORT_HTTPS_PROXY,
           niceness: 10,
+          // TEST ONLY (EI_TEST_MODE=1): clone from a loopback fake Git server.
+          allowLoopbackHttpRemotesForTests:
+            security.testGitRemoteOrigin !== undefined,
         })
       : undefined;
     if (!git) log({ event: "git_unavailable" });
@@ -136,8 +156,25 @@ export async function startRepositoryWorker(input: {
             maxFileBytes: settings.IMPORT_MAX_FILE_BYTES,
           },
           fetchMetadata: useMetadata
-            ? (owner, repo, signal) =>
-                fetchGitHubMetadata(owner, repo, { signal })
+            ? (owner, repo, signal, auth) =>
+                fetchGitHubMetadata(owner, repo, {
+                  signal,
+                  token: auth?.token,
+                  apiOrigin: security.testGitHubApiOrigin,
+                })
+            : undefined,
+          // ING-002: the token is decrypted just before Git or REST needs it.
+          resolveCredential: async (connectionId) => {
+            const secret = await vault.decrypt(connectionId);
+            return { token: secret.token, tokenVersion: secret.tokenVersion };
+          },
+          // R-04: fenced by the token version the attempt used.
+          onCredentialRejected: async (connectionId, tokenVersion) => {
+            await connections.markInvalid(connectionId, tokenVersion);
+          },
+          remoteUrlFor: security.testGitRemoteOrigin
+            ? (repository) =>
+                `${security.testGitRemoteOrigin}${new URL(repository.canonicalUrl).pathname}`
             : undefined,
           shutdownSignal: shutdown.signal,
           onEvent: log,

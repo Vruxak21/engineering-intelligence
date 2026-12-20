@@ -12,6 +12,7 @@ import {
 } from "./git-version.ts";
 import { createCloneProgressParser, type CloneProgress } from "./progress.ts";
 import { directorySize } from "./fs-utils.ts";
+import { basicAuthorizationHeader } from "./credentials.ts";
 
 /**
  * Hardened, non-executing Git client.
@@ -40,6 +41,11 @@ export type GitRunnerOptions = {
    */
   allowFileRemotesForTests?: boolean;
   /**
+   * TEST ONLY (ING-002). Allows plain-HTTP remotes on 127.0.0.1 so tests can clone through
+   * an authenticating local fixture server. Never set by the API or worker.
+   */
+  allowLoopbackHttpRemotesForTests?: boolean;
+  /**
    * TEST ONLY. Skips the minimum-version gate. Accepted only together with
    * allowFileRemotesForTests, so production GitHub imports always enforce the gate.
    */
@@ -62,6 +68,21 @@ export type GitRunOptions = {
   onStdout?: (chunk: Buffer) => void;
   /** Collect stdout into the result (default true). */
   collectStdout?: boolean;
+  /**
+   * ING-002: HTTP credentials for one remote origin. Passed only through Git's
+   * environment-based configuration (GIT_CONFIG_COUNT/KEY/VALUE), never as an argument,
+   * in a URL or in a file, and scoped to that origin.
+   */
+  auth?: GitAuth;
+  /** Origin the credential is scoped to; derived from the remote URL. */
+  authScope?: string;
+};
+
+/** A GitHub connection's token for one command. Never logged or stored by the runner. */
+export type GitAuth = {
+  token: string;
+  /** The connection's token version when decrypted (review R-04); never sent anywhere. */
+  tokenVersion?: number;
 };
 
 const BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -89,7 +110,11 @@ function falseCommand() {
 export function buildGitEnvironment(
   options: Pick<
     GitRunnerOptions,
-    "binary" | "homeDirectory" | "httpsProxy" | "allowFileRemotesForTests"
+    | "binary"
+    | "homeDirectory"
+    | "httpsProxy"
+    | "allowFileRemotesForTests"
+    | "allowLoopbackHttpRemotesForTests"
   >,
 ): Record<string, string> {
   const environment: Record<string, string> = {
@@ -102,7 +127,11 @@ export function buildGitEnvironment(
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0",
     GIT_ASKPASS: falseCommand(),
-    GIT_ALLOW_PROTOCOL: options.allowFileRemotesForTests ? "file" : "https",
+    GIT_ALLOW_PROTOCOL: options.allowFileRemotesForTests
+      ? "file"
+      : options.allowLoopbackHttpRemotesForTests
+        ? "http"
+        : "https",
     GIT_PROTOCOL_FROM_USER: "0",
     GIT_LFS_SKIP_SMUDGE: "1",
     GIT_NO_REPLACE_OBJECTS: "1",
@@ -112,14 +141,44 @@ export function buildGitEnvironment(
   return environment;
 }
 
+/** The origin prefix ("https://github.com/") that an extra header is scoped to. */
+export function remoteHeaderScope(url: string): string {
+  const parsed = new URL(url);
+  return `${parsed.protocol}//${parsed.host}/`;
+}
+
+/**
+ * Adds a URL-scoped Authorization header to a copy of the Git environment. Git reads
+ * GIT_CONFIG_COUNT/GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n as command-scoped configuration
+ * (Git 2.31+), so the credential is never in the process arguments, the remote URL or
+ * any configuration file. The header applies only to URLs under `scope`.
+ */
+export function withAuthorizationHeader(
+  environment: Record<string, string>,
+  auth: GitAuth,
+  scope: string,
+): Record<string, string> {
+  return {
+    ...environment,
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `http.${scope}.extraHeader`,
+    GIT_CONFIG_VALUE_0: basicAuthorizationHeader(auth.token),
+  };
+}
+
 export function gitConfigArguments(
-  options: Pick<GitRunnerOptions, "allowFileRemotesForTests">,
+  options: Pick<
+    GitRunnerOptions,
+    "allowFileRemotesForTests" | "allowLoopbackHttpRemotesForTests"
+  >,
 ): string[] {
   const settings = [
     "protocol.allow=never",
     options.allowFileRemotesForTests
       ? "protocol.file.allow=always"
-      : "protocol.https.allow=always",
+      : options.allowLoopbackHttpRemotesForTests
+        ? "protocol.http.allow=always"
+        : "protocol.https.allow=always",
     "http.followRedirects=false",
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
@@ -181,17 +240,49 @@ function killGroup(child: ChildProcess, signal: NodeJS.Signals) {
 
 const reaped = new WeakSet<ChildProcess>();
 
-/** Maps Git stderr to an import error code. The text itself is never exposed. */
-export function classifyGitFailure(stderr: string): ImportErrorCode {
+/**
+ * Maps Git stderr to an import error code. The text itself is never exposed. With a
+ * connection's token (ING-002), a rejected token and a token without access are told apart
+ * from a repository that does not exist publicly.
+ */
+export function classifyGitFailure(
+  stderr: string,
+  authenticated = false,
+): ImportErrorCode {
   const text = stderr.toLowerCase();
+  // Git's own wording for an HTTP 404 when the server sends no message of its own:
+  // "fatal: repository '<url>/' not found" (T2-01). GitHub adds
+  // "remote: Repository not found.", but the classification must not depend on it.
+  const missingRepository = /repository '[^']*' not found/.test(text);
+  if (authenticated) {
+    if (
+      text.includes("authentication failed") ||
+      text.includes("invalid username or password") ||
+      text.includes("could not read username") ||
+      text.includes("terminal prompts disabled") ||
+      /returned error: 401/.test(text)
+    )
+      return "credential_invalid";
+    if (
+      text.includes("repository not found") ||
+      missingRepository ||
+      text.includes("permission") ||
+      /returned error: 40[34]/.test(text)
+    )
+      return "access_denied";
+  }
   if (
     text.includes("repository not found") ||
+    missingRepository ||
     text.includes("could not read username") ||
     text.includes("authentication failed") ||
     text.includes("terminal prompts disabled") ||
     /returned error: 40[134]/.test(text)
   )
     return "not_found_or_private";
+  // T2-06: an HTTP 429 from GitHub is a rate limit, not a network failure. It stays
+  // transient, so the import is retried exactly as before; only the message differs.
+  if (/returned error: 429/.test(text)) return "rate_limited";
   if (text.includes("redirect") || /returned error: 30[1278]/.test(text))
     return "repository_moved";
   if (text.includes("remote branch") && text.includes("not found"))
@@ -208,7 +299,7 @@ export function classifyGitFailure(stderr: string): ImportErrorCode {
     text.includes("ssl") ||
     text.includes("tls") ||
     text.includes("proxy") ||
-    /returned error: (429|5\d\d)/.test(text)
+    /returned error: 5\d\d/.test(text)
   )
     return "network";
   if (
@@ -227,7 +318,8 @@ export type GitRunner = ReturnType<typeof createGitRunner>;
 export function createGitRunner(options: GitRunnerOptions) {
   if (
     options.allowUnpatchedGitForLocalFixtures &&
-    !options.allowFileRemotesForTests
+    !options.allowFileRemotesForTests &&
+    !options.allowLoopbackHttpRemotesForTests
   )
     throw new Error(
       "The Git version gate can only be skipped for local test fixtures",
@@ -242,6 +334,11 @@ export function createGitRunner(options: GitRunnerOptions) {
   function assertRemote(url: string) {
     if (isCanonicalGitHubRemote(url)) return;
     if (options.allowFileRemotesForTests && url.startsWith("file:///")) return;
+    if (
+      options.allowLoopbackHttpRemotesForTests &&
+      /^http:\/\/127\.0\.0\.1:\d{1,5}\/[A-Za-z0-9._/-]+$/.test(url)
+    )
+      return;
     throw new Error("Refusing a non-canonical Git remote");
   }
 
@@ -254,8 +351,15 @@ export function createGitRunner(options: GitRunnerOptions) {
         ...args,
       ];
       const child = spawn(options.binary, fullArgs, {
-        // Allowlisted environment only; nothing is inherited from the worker process.
-        env: environment as NodeJS.ProcessEnv,
+        // Allowlisted environment only; nothing is inherited from the worker process. A
+        // credential, when present, is added to this command's copy only (ING-002).
+        env: (runOptions.auth
+          ? withAuthorizationHeader(
+              environment,
+              runOptions.auth,
+              runOptions.authScope ?? "https://github.com/",
+            )
+          : environment) as NodeJS.ProcessEnv,
         cwd: options.homeDirectory,
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
@@ -366,8 +470,13 @@ export function createGitRunner(options: GitRunnerOptions) {
     }
   }
 
-  function failureFrom(result: GitRunResult): ImportError {
-    return new ImportError(classifyGitFailure(result.stderrTail));
+  function failureFrom(
+    result: GitRunResult,
+    authenticated = false,
+  ): ImportError {
+    return new ImportError(
+      classifyGitFailure(result.stderrTail, authenticated),
+    );
   }
 
   function mapThrown(error: unknown): never {
@@ -378,7 +487,11 @@ export function createGitRunner(options: GitRunnerOptions) {
   /** Resolves the remote's default branch and its commit without downloading objects. */
   async function lsRemoteHead(
     url: string,
-    runOptions: { signal?: AbortSignal; timeoutMs?: number } = {},
+    runOptions: {
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      auth?: GitAuth;
+    } = {},
   ): Promise<{ branch: string; sha: string }> {
     assertRemote(url);
     await checkVersion();
@@ -386,8 +499,11 @@ export function createGitRunner(options: GitRunnerOptions) {
       signal: runOptions.signal,
       timeoutMs: runOptions.timeoutMs ?? 60_000,
       maxStdoutBytes: 64 * 1024,
+      auth: runOptions.auth,
+      authScope: runOptions.auth ? remoteHeaderScope(url) : undefined,
     }).catch(mapThrown);
-    if (result.code !== 0) throw failureFrom(result);
+    if (result.code !== 0)
+      throw failureFrom(result, runOptions.auth !== undefined);
     const text = result.stdout.toString("utf8");
     if (!text.trim()) throw new ImportError("empty_repository");
     const symref = /^ref: refs\/heads\/([^\t\n]+)\tHEAD$/m.exec(text);
@@ -412,6 +528,8 @@ export function createGitRunner(options: GitRunnerOptions) {
     /** Re-checked with the size poll; false stops the clone with `disk_space` (A-5). */
     hasFreeSpace?: () => Promise<boolean>;
     onProgress?: (progress: CloneProgress) => void;
+    /** ING-002: the connection's token for a private repository. */
+    auth?: GitAuth;
   }): Promise<void> {
     assertRemote(input.url);
     if (!isSafeBranchName(input.branch))
@@ -464,11 +582,13 @@ export function createGitRunner(options: GitRunnerOptions) {
           timeoutMs: input.timeoutMs,
           maxStdoutBytes: 1024 * 1024,
           onStderr: (chunk) => input.onProgress?.(parser.push(chunk)),
+          auth: input.auth,
+          authScope: input.auth ? remoteHeaderScope(input.url) : undefined,
         },
       ).catch(mapThrown);
       if (result.code !== 0) {
         if (stopCode) throw new ImportError(stopCode);
-        throw failureFrom(result);
+        throw failureFrom(result, input.auth !== undefined);
       }
       if (
         (await directorySize(input.destination, input.maxBytes)) >

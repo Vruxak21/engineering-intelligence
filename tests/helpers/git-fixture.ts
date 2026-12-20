@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import {
+  accessSync,
+  closeSync,
+  constants,
+  openSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,6 +38,11 @@ export function findGitBinary(): string {
 }
 
 const GIT = findGitBinary();
+/**
+ * Default upper bound for one fixture Git command. A single command takes well under a
+ * second; building the whole large pipeline fixture takes about 3.5 s.
+ */
+export const GIT_FIXTURE_TIMEOUT_MS = 60_000;
 
 function isolatedEnv(home: string): NodeJS.ProcessEnv {
   return {
@@ -69,19 +81,47 @@ export type GitFixture = {
 
 export async function createGitFixture(
   prefix = "ei-git-fixture-",
+  options: { timeoutMs?: number } = {},
 ): Promise<GitFixture> {
+  const timeoutMs = options.timeoutMs ?? GIT_FIXTURE_TIMEOUT_MS;
   const root = await mkdtemp(join(tmpdir(), prefix));
   const home = join(root, "home");
   await mkdir(home);
   const bareDirectory = join(root, "source.git");
   const env = isolatedEnv(home);
-  const git = (args: string[], input?: Buffer) =>
-    execFileSync(GIT, args, {
-      env,
-      cwd: root,
-      input,
-      maxBuffer: 256 * 1024 * 1024,
-    });
+  let inputCount = 0;
+  const git = (args: string[], input?: Buffer): Buffer => {
+    // Input goes through a file descriptor, not a pipe: a synchronous pipe write once
+    // stalled for 14 minutes on macOS while Git waited on stdin (T2-03). Every call is
+    // also bounded, because Vitest's timeouts cannot fire while a synchronous call
+    // blocks the event loop.
+    const inputFile =
+      input === undefined ? null : join(root, `.input-${(inputCount += 1)}`);
+    let descriptor: number | null = null;
+    if (inputFile) {
+      writeFileSync(inputFile, input!, { mode: 0o600 });
+      descriptor = openSync(inputFile, "r");
+    }
+    try {
+      return execFileSync(GIT, args, {
+        env,
+        cwd: root,
+        stdio: [descriptor ?? "ignore", "pipe", "pipe"],
+        maxBuffer: 256 * 1024 * 1024,
+        timeout: timeoutMs,
+        killSignal: "SIGKILL",
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ETIMEDOUT")
+        throw new Error(
+          `Git fixture command timed out after ${timeoutMs} ms: git ${args[0]?.startsWith("--git-dir") ? args[1] : args[0]}`,
+        );
+      throw error;
+    } finally {
+      if (descriptor !== null) closeSync(descriptor);
+      if (inputFile) unlinkSync(inputFile);
+    }
+  };
   git(["init", "--bare", "--quiet", "--initial-branch=main", bareDirectory]);
   const inRepo = (args: string[], input?: Buffer) =>
     git([`--git-dir=${bareDirectory}`, ...args], input);

@@ -4,6 +4,12 @@ import {
   registerRepositoryRoutes,
   type RepositoryRouteOptions,
 } from "./repository-routes.ts";
+import { registerLocalAuth, type LocalAuth } from "./local-auth.ts";
+import { registerCredentialGuard } from "./credential-guard.ts";
+import {
+  registerGitHubRoutes,
+  type GitHubRouteOptions,
+} from "./github-routes.ts";
 
 export type ReadinessResponse = {
   status: "ready" | "degraded";
@@ -23,6 +29,12 @@ export function createApp(
   options: {
     readiness?: () => Promise<ReadinessResponse>;
     repositories?: RepositoryRouteOptions;
+    /**
+     * ING-002 local authentication. Without it every route except liveness, readiness and
+     * the session routes answers 401 (fail-closed).
+     */
+    auth?: LocalAuth;
+    github?: GitHubRouteOptions;
   } = {},
 ) {
   const app = Fastify({
@@ -31,7 +43,10 @@ export function createApp(
     ajv: { customOptions: { removeAdditional: false } },
   });
   registerRequestSecurity(app);
+  registerLocalAuth(app, options.auth);
+  registerCredentialGuard(app);
   if (options.repositories) registerRepositoryRoutes(app, options.repositories);
+  if (options.github) registerGitHubRoutes(app, options.github);
   app.addSchema({
     $id: "liveness",
     type: "object",
@@ -41,7 +56,10 @@ export function createApp(
   });
   app.get(
     "/health",
-    { schema: { response: { 200: { $ref: "liveness#" } } } },
+    {
+      config: { public: true },
+      schema: { response: { 200: { $ref: "liveness#" } } },
+    },
     async () => ({ status: "ok" }),
   );
   app.addSchema({
@@ -86,6 +104,7 @@ export function createApp(
   app.get(
     "/ready",
     {
+      config: { public: true },
       schema: {
         response: { 200: { $ref: "readiness#" }, 503: { $ref: "readiness#" } },
       },

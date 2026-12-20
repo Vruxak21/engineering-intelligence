@@ -1,6 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import type { RepositoryStore } from "@local/database";
-import { parseGitHubRepositoryUrl } from "@local/ingestion";
+import {
+  IMPORT_ERROR_MESSAGES,
+  parseGitHubRepositoryUrl,
+} from "@local/ingestion";
 import { sendApiError } from "./request-security.ts";
 
 /** The store methods the HTTP layer uses (structural, so tests can supply a fake). */
@@ -334,6 +337,18 @@ export function registerRepositoryRoutes(
           409,
           "repository_deleting",
           "This repository is being deleted.",
+        );
+      if (
+        !result.ok &&
+        (result.reason === "connection_missing" ||
+          result.reason === "credential_invalid" ||
+          result.reason === "credential_expired")
+      )
+        return sendApiError(
+          reply,
+          409,
+          result.reason,
+          IMPORT_ERROR_MESSAGES[result.reason],
         );
       if (!result.ok && result.reason === "active_exists")
         return reply.code(409).send({

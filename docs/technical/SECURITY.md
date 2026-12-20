@@ -111,3 +111,44 @@ See [ADR 0006](../decisions/0006-repository-import.md) for the rationale.
 
 - Repository descriptions, paths and names are rendered as React text only, never as HTML.
 - External GitHub links use `rel="noopener noreferrer nofollow"`.
+
+## ING-002 private repository and local-access controls
+
+See [ADR 0007](../decisions/0007-private-github-access.md) for the rationale.
+
+**Local access**
+
+- **Sessions everywhere.** Every API route except `/health`, `/ready`, `GET /session` and `POST /session` (unlock) needs a session; both sign-out routes need one too. An API without an authenticator refuses them all.
+- **Unlocking.** The access key file unlocks the browser. Sessions are stored only as SHA-256 hashes, bound to the access key's identifier, and expire after 12 hours idle or 7 days in total.
+- **Split session (review R-01).** Cookies reach every port of a host, so the secret has two halves. The cookie half lives only in an `HttpOnly; SameSite=Strict` cookie and is forwarded by Next.js as `x-revfolio-session`; the binding half lives in Revfolio's own `localStorage` (port-scoped) and is sent by the page as `x-revfolio-binding`. Fastify and Next.js need both, so a cookie obtained by another local port is useless. Next.js forwards the last four same-name cookies (the real one, with the shortest path, is sent last), so cookies planted with longer paths cannot push it out, and it never forwards a client-supplied session header. Overwriting the cookie at the same path signs the owner out but discloses nothing.
+- **Unlock attempts (R-07, R-08).** The correct key is always accepted. Wrong keys are delayed, and after 10 failures a minute answered `429`; failures are counted without a check-then-act gap.
+- **Password managers (R-02).** Credential fields use `autocomplete="off"` and third-party managers' ignore hints, and tell the owner to choose Never. These are hints only: browsers' built-in managers may ignore them and still offer to save, which Revfolio cannot prevent.
+- **Test seams (R-06).** An allowlist: the API and worker honour `EI_TEST_MODE=1` only from their source entry points with `NODE_ENV=test` (set only by test runners). `pnpm dev`, `pnpm start:*` and the built entry points refuse to start with it.
+
+**Credential storage**
+
+- **Encryption.** Tokens are fine-grained PATs only, encrypted with AES-256-GCM. The additional data binds each ciphertext to the installation, the connection row and the key.
+- **Key files.** Owner-only regular files (`0600`) in owner-only directories (`0700`). Symbolic links, other owners and malformed content are refused, and a missing credential key is never recreated while ciphertext exists.
+- **Responses.** Built from allowlists: no token text, fragment, ciphertext, nonce or key id leaves the API. Errors and log events use fixed codes.
+
+**Token use**
+
+- **REST.** A bearer header, sent only to `api.github.com`, with redirects not followed.
+- **Git.** An origin-scoped `extraHeader` passed only through `GIT_CONFIG_*` environment variables. It is never in arguments, URLs or files, and prompts and helpers stay disabled.
+- **Rejected tokens.** A rejected token marks its connection invalid, fenced by the token version the import used and only while the import is still its own (R-04); a validation does not revive a connection invalidated after it began (R-21). A disconnected private repository is never fetched anonymously.
+
+**Races**
+
+- **Lock order.** Repository rows are locked before the connection row.
+- **Replace and disconnect.** Both are refused while bound imports are active, and replacement also needs an unchanged `token_version`.
+- **Rebinding and new bindings.** Both need verified GitHub access and an unchanged `token_version` (R-05 for private and batch import).
+- **Connection edits.** A rename and an owner-entered expiry are validated first and applied in one transaction (R-16).
+
+**Residual risks (documented, accepted for the single-owner local model)**
+
+- **Same-user processes.** A process running as the same OS user can read the key files, the database credentials and, during a clone, the Git child's environment (which holds the Basic header).
+- **Backups.** Database backups contain ciphertext and are protected only while `credentials.key` is stored apart from them.
+- **Unlock throttling.** In memory and per API process; never blocks the correct key.
+- **Same-origin script.** Script running on Revfolio's own origin can read the binding half; it could already call the API. This includes a process that binds Revfolio's web port while the web app is stopped (port squatting), so stop the API with the web app and prefer an uncommon `WEB_PORT` on shared machines.
+- **Cookie overwrite.** Another local port can overwrite the session cookie and sign the owner out; it cannot use the session.
+- **Revocation.** Revfolio does not revoke tokens on GitHub (Q6 deferred); revoke them manually as `SETUP.md` describes.

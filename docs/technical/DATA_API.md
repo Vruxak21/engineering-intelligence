@@ -48,3 +48,53 @@ Migration `packages/database/prisma/migrations/20261218120000_ing_001_repository
 - Undeclared body properties, undeclared or repeated query parameters (also checked in Next.js before proxying) and bodies on GET or DELETE are rejected with `400 invalid_request` (ING-001 remediation F-01).
 - Repository creation returns `201 {repositoryId, importId}`. Duplicates return `409` with the existing `repositoryId`, or `repository_deleting`.
 - Project deletion returns `409 project_not_empty` while the project has active repositories, and `409 project_repositories_deleting` while its only remaining repositories are still being deleted (review B-5).
+
+## Implemented: private repositories and local access (ING-002)
+
+Migration `20261219120000_ing_002_private_github` is additive raw SQL in the `app` schema ([ADR 0007](../decisions/0007-private-github-access.md)). Existing grants cover the new tables through the schema's default privileges, which requires the migration to run as the schema owner (`ei_migrate` in the documented setup).
+
+| Table or column | Purpose and integrity |
+|---|---|
+| `github_connections` | `label` (1–80 characters) is unique case-insensitively through `label_key`. Also stores the GitHub user id and login and `token_kind` (`fine_grained`). Holds the encrypted token: `ciphertext` (17–1024 bytes), `nonce` (12 bytes) and `key_id` (32 hex). `token_version` is incremented on every replacement. `expires_at` and `expires_source` (`github`/`owner`/`unknown`). `status` is `active` or `invalid`; `expired` is computed from `expires_at`. Also `last_validated_at` and `last_error_code`. |
+| `repositories.access_mode` | `anonymous` (the default for existing rows) or `connection`. A CHECK forbids an anonymous repository with a connection. |
+| `repositories.connection_id` | Foreign key to `github_connections`, `ON DELETE SET NULL`. `connection` with a NULL id means the repository is disconnected. |
+| `repositories.visibility` | `public`/`private` as GitHub reported it, or NULL. |
+| `local_sessions` | `token_hash` (SHA-256 of the whole two-half secret, 32 bytes, unique), `access_key_id`, `created_at`, `last_seen_at` and `expires_at`. |
+
+**Routes:**
+
+- **Fastify; every route below needs both session halves, `x-revfolio-session` (the cookie half; up to four comma-separated candidates, more is refused) and `x-revfolio-binding` (review R-01), except the two public session routes:**
+  - **Sessions:**
+    - `GET /session` (public) returns `{authenticated}`.
+    - `POST /session` (public, `{accessKey}`) returns `201 {session, binding, expiresAt}`. Failures are `401 access_key_invalid`, `429 unlock_rate_limited` (wrong keys after 10 failures a minute; the correct key is always accepted) and `503 access_key_unavailable`.
+    - `DELETE /session` and `DELETE /sessions` (returns `{ended}`); both need a session.
+  - **Connections:**
+    - `GET /github/connections`.
+    - `POST /github/connections` (`{label, token, expiresOn?}`): GitHub is checked first, and it returns `201`.
+    - `POST /github/connections/:id/validate`: `409 connection_changed` when the token was replaced, or the connection was marked invalid, while GitHub was being asked (R-21).
+    - `PUT /github/connections/:id/token` (`{token, expiresOn?}`).
+    - `PUT /github/connections/:id` (`{label?, expiresOn?}`): both are validated first and applied together in one transaction (R-16).
+    - `DELETE /github/connections/:id` (`409 connection_in_use`).
+    - `GET /github/connections/:id/repositories-bound`.
+  - **Discovery:** `GET /github/connections/:id/repositories?page≤50&visibility=private|all&projectId` returns `{repositories, nextPage}`, with `inProject` marking repositories already in the given project.
+  - **Imports:**
+    - `POST /projects/:id/repositories/private` (`{url, connectionId}`) returns `201 {repositoryId, importId}`.
+    - `POST /projects/:id/repositories/batch` (`{connectionId, repositories[1..20]}`) returns `200 {results[]}`. Each result's status is one of `created`, `exists`, `deleting`, `access_denied`, `credential_invalid`, `github_rate_limited` (with `retryAt`), `connection_unusable`, `connection_changed` (the token was replaced after GitHub confirmed access; R-05), `github_unavailable`, `github_unexpected` or `invalid`. A rejected token, a rate limit, an unusable connection or a changed token stops the rest of the batch. `POST …/private` returns `409 connection_changed` in the same case.
+    - `POST /repositories/:id/connection` (`{connectionId}`) rebinds after verified access.
+- **Next.js:** the same paths under `/api/…`. `POST /api/session` sets the HttpOnly cookie with the cookie half and returns only `{authenticated, binding, expiresAt}`; the page keeps `binding` in `localStorage` and sends it as `x-revfolio-binding`. The proxy forwards no session without a well-formed binding header, and forwards the last four well-formed session cookies (Revfolio's `Path=/` cookie is sent last). `DELETE /api/session(s)` clears the cookie, and the page removes the binding.
+
+**Errors added:**
+
+| Status | Codes |
+|---|---|
+| `400` | `token_classic_not_allowed`, `token_invalid_format`, `invalid_label`, `invalid_expiry` |
+| `401` | `authentication_required` |
+| `403` | `access_denied` |
+| `409` | `credential_invalid`, `credential_expired`, `credential_user_mismatch`, `connection_in_use`, `connection_changed`, `connection_label_exists`, `connection_unusable`, `connection_missing`, `repository_not_private`, `import_active`, `expiry_from_github` |
+| `429` | `github_rate_limited` (with `retryAt`; the message says "Try again later", and the page adds the time) |
+| `502` | `github_unavailable`, `github_unexpected` |
+| `503` | `credential_unavailable` |
+
+`POST /repositories/:id/imports` can also return `409 connection_missing`, `credential_invalid` or `credential_expired`.
+
+Repository summaries gain `access {state: anonymous|connected|disconnected, connectionId, connectionLabel}` and `visibility`.
