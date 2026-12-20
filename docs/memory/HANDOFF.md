@@ -1,5 +1,15 @@
 # Handoff
 
+**ING-002 complete and published (20 December 2026); Phase 05 complete.** PR [#9](https://github.com/Vruxak21/engineering-intelligence/pull/9), implementation `ae9c26eefe3ac8b92e88c0fc1d2e786fe170112a`, merge `9a88ba35407caa2fbf4a3802630aacee3a7a3c68` (tree identical). Fresh remote clone: every suite passed (unit ×3, UI, formal, Playwright, integration 85/85). Local `main` = `origin/main` = `9a88ba3`.
+
+- **Upgrade:** run `pnpm db:migrate:deploy` on the development database, then unlock once (`pnpm auth:key`). Existing sessions do not carry over.
+- **Owner actions:** delete `~/.revfolio-live/token` and revoke the live-check token on GitHub.
+- **Deferred:** ING2-R-*, ING2-C-* and ING2-T-* (T2-07, T2-08) in `tasks/BACKLOG.md`.
+- **Separate work:** the dev orchestrator (`chore/dev-orchestrator`, own worktree) is unpublished; its testing phase needs approval.
+- **Next:** Phase 06 (ING-003, ZIP and local folders) needs separate approval. Not started.
+
+### Previous checkpoint (ING-002 publication approved)
+
 **ING-002: publication approved; final verification done (20 December 2026).** Visuals were approved by the owner, including the `/unlock` breadcrumb and "expiry unknown" fixes. T2-07 and T2-08 were deferred as non-blocking (backlog ING2-T-07, ING2-T-08). The gitleaks matches are confirmed to be the `main` commit ID. Re-authentication after the upgrade and the residual limitations are documented in `SETUP.md`. Publication record: `ING-002-remediation.md`, section 9 once published.
 
 ### Previous checkpoint (ING-002 review remediation)

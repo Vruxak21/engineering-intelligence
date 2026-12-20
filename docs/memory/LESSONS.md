@@ -144,3 +144,4 @@ pnpm 12 checks the lockfile against `minimumReleaseAge` and `trustPolicy` before
 - An end-to-end test that clicks a form button and then navigates at once races the response. Wait for the redirect first.
 - Stopping a long integration run can leave its lock behind. Before removing the lock, check that its PID has exited and that its run ID matches the project you cleaned up.
 - A fresh-context review of the corrections found six incomplete fixes that the tests passed. Run it even after green suites.
+- Capture screenshots for the visual approval, and look at them before asking: the final capture found two display defects (a "Page not found" breadcrumb on `/unlock`, and "expires Unknown") that every suite had passed.
