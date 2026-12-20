@@ -10,6 +10,10 @@
   "scripts": {
     "postinstall": "pnpm db:generate",
     "dev": "pnpm -r --parallel --filter './apps/*' run dev",
+    "dev:up": "node scripts/dev.mjs up",
+    "dev:down": "node scripts/dev.mjs down",
+    "dev:status": "node scripts/dev.mjs status",
+    "dev:logs": "node scripts/dev.mjs logs",
     "build": "pnpm db:generate && pnpm -r --filter './apps/*' run build",
     "typecheck": "pnpm db:generate && tsc --noEmit -p tsconfig.tools.json && tsc --noEmit -p tsconfig.web-tests.json && pnpm -r --filter './apps/*' run typecheck",
     "lint": "eslint apps scripts tests *.mjs *.ts --max-warnings 0",

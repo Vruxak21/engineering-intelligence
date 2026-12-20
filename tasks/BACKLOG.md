@@ -5,6 +5,7 @@
 | UI-001 | Foundational UI, product identity and design system | Complete ([PR #4](https://github.com/Vruxak21/engineering-intelligence/pull/4), merge `f291e6dfedc34e0cd947eebf80f75015b25ee47c`) |
 | ING-001 | Public repository import vertical slice | Complete ([PR #6](https://github.com/Vruxak21/engineering-intelligence/pull/6), merge `2c8cb45d208fcaecdbef3b15bf767a2c29cdac08`) |
 | ING-002 | Private GitHub repository import (Phase 05) | Complete: PR [#9](https://github.com/Vruxak21/engineering-intelligence/pull/9), merge `9a88ba3` ([plan](../docs/reports/ING-002-plan.md), [testing](../docs/reports/ING-002-testing.md), [review](../docs/reports/ING-002-review.md), [remediation](../docs/reports/ING-002-remediation.md)) |
+| DEV-001 | One-command development orchestrator | Verified; publication in progress ([report](../docs/reports/DEV-001-orchestrator.md)) |
 | ING-003 | ZIP and local-folder import (Phase 06; moved from ING-002 by owner decision Q10) | Planned; not started |
 | IDX-001 | Parsing and revision-aware indexing | Planned |
 | RET-001 | Hybrid retrieval and cited chat | Planned |
@@ -56,3 +57,5 @@ Recorded on 20 December 2026 by owner decision; see [ING-002-review.md](../docs/
 | ING2-C-N9 | Concurrent label swaps | Two concurrent edits swapping labels A↔B can deadlock on the label index (40P01, answered as 500). Pre-existing; only the single owner can trigger it. Option: map 40P01 to a retryable 409. |
 | ING2-T-07 | Hot-reload lifecycle test under load (T2-07) | `tests/api-lifecycle.test.ts` missed its 5 s restart window in 2 of 6 full-suite runs; passes alone. Options: run the lifecycle file alone, or measure restart time under load before changing the requirement. |
 | ING2-T-08 | Suite-order dependence of F-03 (T2-08) | `tests/ingestion-pipeline.test.ts` F-03 assumes it is the first user of the harness data directory. Options: its own data directory, or assert claimed or verified with the marker contents. |
+| DEV-R-01 | dev:up checks web/API ports late | The port check runs after PostgreSQL and migrations, so an occupied port fails only after that work and a rollback. Option: check the ports during preflight as well. |
+| DEV-R-02 | Process start time on Linux after a clock step | procps derives `lstart` from boot time, which moves when the clock is stepped; a mismatch makes dev:down refuse to stop its own processes (fails safe). Option: compare `/proc/<pid>/stat` start ticks on Linux. |

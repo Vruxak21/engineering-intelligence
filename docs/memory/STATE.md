@@ -1,11 +1,21 @@
 # State
 
+**DEV-001 dev orchestrator: verified, reviewed and remediated; publication in progress (20 December 2026).** Separate from ING-002 and Phase 06. `pnpm dev:up` / `dev:down` / `dev:status` / `dev:logs` on branch `chore/dev-orchestrator`; report [`DEV-001-orchestrator.md`](../reports/DEV-001-orchestrator.md), decision [ADR 0008](../decisions/0008-dev-orchestrator.md).
+
+- **Tested** on isolated resources only (project `engineering-intelligence-devtest`, port 55432): detached and foreground start/stop, repeat runs, occupied port, startup crash, SIGHUP, forced stop, recorded ports, infrastructure restore. The owner's development database was not used.
+- **Review:** M1, M3, M4 and L1–L2, L4–L11 fixed with tests; M2 not reproducible with pnpm 12 (documented); L3 and the late port check deferred (DEV-R-01, DEV-R-02).
+- **Caution:** `pnpm dev:up` in the main checkout applies pending migrations (ING-002's is pending on the development database). Use `--skip-migrate` until `pnpm db:migrate:deploy` has been run deliberately.
+- **Still outstanding from ING-002:** run `pnpm db:migrate:deploy`, unlock once, delete `~/.revfolio-live/token` and revoke the live-check token.
+- **Next:** Phase 06 (ING-003) needs separate approval. Not started.
+
+### Previous checkpoint (ING-002 complete)
+
 **ING-002 complete and published (20 December 2026); Phase 05 complete.** PR [#9](https://github.com/Vruxak21/engineering-intelligence/pull/9), implementation `ae9c26eefe3ac8b92e88c0fc1d2e786fe170112a`, merge `9a88ba35407caa2fbf4a3802630aacee3a7a3c68` (tree identical). Fresh remote clone: every suite passed (unit ×3, UI, formal, Playwright, integration 85/85). Local `main` = `origin/main` = `9a88ba3`.
 
 - **Upgrade:** run `pnpm db:migrate:deploy` on the development database, then unlock once (`pnpm auth:key`). Existing sessions do not carry over.
 - **Owner actions:** delete `~/.revfolio-live/token` and revoke the live-check token on GitHub.
 - **Deferred:** ING2-R-*, ING2-C-* and ING2-T-* (T2-07, T2-08) in `tasks/BACKLOG.md`.
-- **Separate work:** the dev orchestrator (`chore/dev-orchestrator`, own worktree) is unpublished; its testing phase needs approval.
+- **Separate work:** the dev orchestrator (`chore/dev-orchestrator`, own worktree); see DEV-001 above.
 - **Next:** Phase 06 (ING-003, ZIP and local folders) needs separate approval. Not started.
 
 ### Previous checkpoint (ING-002 publication approved)

@@ -145,3 +145,11 @@ pnpm 12 checks the lockfile against `minimumReleaseAge` and `trustPolicy` before
 - Stopping a long integration run can leave its lock behind. Before removing the lock, check that its PID has exited and that its run ID matches the project you cleaned up.
 - A fresh-context review of the corrections found six incomplete fixes that the tests passed. Run it even after green suites.
 - Capture screenshots for the visual approval, and look at them before asking: the final capture found two display defects (a "Page not found" breadcrumb on `/unlock`, and "expires Unknown") that every suite had passed.
+
+## 20 December 2026 — DEV-001 dev orchestrator
+
+- A launcher can `exec` another binary under the same pid: `~/Library/pnpm/bin/pnpm` is a shell script, so a command line read right after spawn changes later. Identify a spawned process by pid, exact start time and a stable argument suffix, not by its whole command.
+- pnpm 12 runs each script in its own process group and a signal-immune reaper kills those groups when pnpm dies. Signal the pnpm leader's group and let pnpm stop the rest; verify such claims by killing the leader in a real run.
+- Two signals sent back to back can reach Node as one; test "second Ctrl+C" paths with a delay between signals.
+- A second checkout of the same repository shares the default Compose project name. Pin every compose call with `-p`, record the project in the checkout's generated env file, and refuse to generate credentials when the project already has containers.
+- `osascript … to quit` can be declined by the app (error -128); check the result instead of assuming the app quit.
