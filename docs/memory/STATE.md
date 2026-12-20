@@ -1,6 +1,6 @@
 # State
 
-**DEV-001 dev orchestrator: verified, reviewed and remediated; publication in progress (20 December 2026).** Separate from ING-002 and Phase 06. `pnpm dev:up` / `dev:down` / `dev:status` / `dev:logs` on branch `chore/dev-orchestrator`; report [`DEV-001-orchestrator.md`](../reports/DEV-001-orchestrator.md), decision [ADR 0008](../decisions/0008-dev-orchestrator.md).
+**DEV-001 dev orchestrator complete and published (20 December 2026).** PR [#11](https://github.com/Vruxak21/engineering-intelligence/pull/11), implementation `57cce9d16bdab452db91adef5077a937383ee84d`, merge `89e4fb081022b519c4bd988ffc26b087c10bd653` (tree identical). Fresh remote clone: frozen install, typecheck, lint, format, unit (614 passed, 5 skipped), UI 81, build, audit, setup check and integration 85/85 all passed. Local `main` = `origin/main` = `89e4fb0`. Separate from ING-002 and Phase 06. `pnpm dev:up` / `dev:down` / `dev:status` / `dev:logs`; report [`DEV-001-orchestrator.md`](../reports/DEV-001-orchestrator.md), decision [ADR 0008](../decisions/0008-dev-orchestrator.md).
 
 - **Tested** on isolated resources only (project `engineering-intelligence-devtest`, port 55432): detached and foreground start/stop, repeat runs, occupied port, startup crash, SIGHUP, forced stop, recorded ports, infrastructure restore. The owner's development database was not used.
 - **Review:** M1, M3, M4 and L1–L2, L4–L11 fixed with tests; M2 not reproducible with pnpm 12 (documented); L3 and the late port check deferred (DEV-R-01, DEV-R-02).

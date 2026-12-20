@@ -1,8 +1,7 @@
-# Current task — DEV-001 dev orchestrator (publication in progress)
+# Current task — none (DEV-001 complete; Phase 06 awaits approval)
 
-**DEV-001: verified, reviewed and remediated (20 December 2026).** Separate from ING-002 and Phase 06. See [DEV-001-orchestrator.md](../docs/reports/DEV-001-orchestrator.md).
+**DEV-001 complete and published (20 December 2026).** PR [#11](https://github.com/Vruxak21/engineering-intelligence/pull/11), implementation `57cce9d16bdab452db91adef5077a937383ee84d`, merge `89e4fb081022b519c4bd988ffc26b087c10bd653` (tree identical). Separate from ING-002 and Phase 06. See [DEV-001-orchestrator.md](../docs/reports/DEV-001-orchestrator.md).
 
-- **Publication:** follow `docs/technical/GIT_WORKFLOW.md` (commit, PR, fresh remote clone, merge, completion records, sync `main`).
 - **Owner actions (ING-002):** run `pnpm db:migrate:deploy`, unlock once, delete the live-check token file and revoke the token.
 - **Next:** Phase 06 (ING-003) needs separate planning approval. Do not start it.
 
