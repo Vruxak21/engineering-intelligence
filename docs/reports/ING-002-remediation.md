@@ -186,3 +186,19 @@ No mandatory criterion is unverified.
 - port takeover while the web app is stopped;
 - the per-process unlock limit;
 - manual token revocation on GitHub.
+
+## 9. Publication record (20 December 2026)
+
+| Item | Value |
+|---|---|
+| Branch | `feat/ing-002-private-github-import` (from `main` at `ef8237401b8b41cbdac42d5cfd9d2df5e32548e7`) |
+| Implementation commit | `ae9c26eefe3ac8b92e88c0fc1d2e786fe170112a` (95 paths) |
+| Staged checks | `git diff --cached --check` clean; `gitleaks git --staged`: 3 matches, each the 40-character `main` commit ID quoted in a report (verified false positives) |
+| Pull request | [#9](https://github.com/Vruxak21/engineering-intelligence/pull/9), squash-merged by the repository owner account |
+| Merge commit | `9a88ba35407caa2fbf4a3802630aacee3a7a3c68`; tree identical to the implementation commit |
+| `main` synchronization | local `main` = `origin/main` = `9a88ba3` |
+| Fresh remote clone | clone of the pushed branch, HEAD verified; cache-free `pnpm install --frozen-lockfile` (467 downloaded, 0 reused; supply-chain policies pass); build, typecheck, lint, format, setup, audit (no known vulnerabilities) exit 0; unit 546 passed + 5 skipped ×3; UI 81/81; formal 9/9; Playwright 21 passed + 2 opt-in skips; integration 85/85 (patched Git 2.56.1, isolated compose project); tree clean afterwards. Results posted on the PR |
+| Branch protection and CI | none on `main`; hosted CI inactive by policy (`quality.yml.disabled`) |
+| Authentication | per-command token for the repository owner account; the global active GitHub CLI account was not changed |
+| Owner data | access key unchanged (SHA-256 prefix `95d214da78e4abb2`); development database container and volumes and `.local` data untouched; the ING-002 migration was not applied to the development database |
+| Separate work | the `pnpm dev:up` / `dev:down` orchestrator stays on its own branch `chore/dev-orchestrator`, unpublished |
