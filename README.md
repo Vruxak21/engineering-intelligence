@@ -30,8 +30,20 @@ Use `fnm use` or an equivalent runtime manager before running commands.
 
 ## Development
 
+One command for the whole local stack (Docker, PostgreSQL, migrations, optional Ollama, worker, API and web):
+
 ```sh
 pnpm install --frozen-lockfile
+pnpm dev:up        # add --detach to return once everything is ready
+pnpm dev:status
+pnpm dev:down      # stops only what dev:up started; volumes and data are kept
+```
+
+`dev:up` applies pending migrations to the configured database (skip with `--skip-migrate`). See [SETUP.md](SETUP.md#one-command) for options, second checkouts (`EI_COMPOSE_PROJECT`) and exactly what `dev:down` does and does not stop.
+
+To run only the applications, with infrastructure you manage yourself:
+
+```sh
 pnpm dev
 ```
 

@@ -8,10 +8,48 @@ import {
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { parseEnv } from "node:util";
+import {
+  foreignContainersMessage,
+  projectContainersArgs,
+  selectProject,
+} from "./compose-project.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const localDir = new URL("../.local/", import.meta.url);
 const envFile = new URL("../.local/infra.env", import.meta.url);
+
+/** @type {string} */
+let project;
+try {
+  project = selectProject(
+    process.env,
+    existsSync(fileURLToPath(envFile))
+      ? parseEnv(readFileSync(fileURLToPath(envFile), "utf8"))
+      : null,
+  );
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
+
+/**
+ * A checkout without .local/infra.env would generate new credentials. Refuse when the project
+ * already has containers (created from another checkout): recreating them with new
+ * credentials, or `down` from here, would disrupt that checkout's database.
+ */
+function refuseForeignContainers() {
+  const result = spawnSync("docker", projectContainersArgs(project), {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (result.error || result.status !== 0)
+    throw new Error(
+      "Could not list Docker containers; is Docker running? Nothing was changed.",
+    );
+  if (result.stdout.trim() !== "")
+    throw new Error(foreignContainersMessage(project));
+}
 
 function secret() {
   return randomBytes(24).toString("hex");
@@ -29,6 +67,7 @@ function ensureLocalEnv() {
       );
     return;
   }
+  refuseForeignContainers();
   mkdirSync(fileURLToPath(localDir), { recursive: true, mode: 0o700 });
   const port = process.env.POSTGRES_PORT ?? "5432";
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)
@@ -43,6 +82,7 @@ function ensureLocalEnv() {
   const shadowDb =
     process.env.POSTGRES_SHADOW_DB ?? "engineering_intelligence_shadow";
   const env = [
+    `EI_COMPOSE_PROJECT=${project}`,
     `POSTGRES_PORT=${port}`,
     `POSTGRES_DB=${db}`,
     "POSTGRES_USER=ei_init",
@@ -80,6 +120,8 @@ function ensureLocalEnv() {
 function composeArgs(extra = []) {
   return [
     "compose",
+    "-p",
+    project,
     "--env-file",
     fileURLToPath(envFile),
     "-f",
@@ -124,8 +166,14 @@ if (
   ["up", "down", "status", "logs", "backup", "restore-test", "smoke"].includes(
     command,
   )
-)
-  ensureLocalEnv();
+) {
+  try {
+    ensureLocalEnv();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}
 
 switch (command) {
   case "up":

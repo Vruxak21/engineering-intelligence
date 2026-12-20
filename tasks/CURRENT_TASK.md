@@ -1,4 +1,12 @@
-# Current task — none (ING-002 complete; Phase 06 awaits approval)
+# Current task — DEV-001 dev orchestrator (publication in progress)
+
+**DEV-001: verified, reviewed and remediated (20 December 2026).** Separate from ING-002 and Phase 06. See [DEV-001-orchestrator.md](../docs/reports/DEV-001-orchestrator.md).
+
+- **Publication:** follow `docs/technical/GIT_WORKFLOW.md` (commit, PR, fresh remote clone, merge, completion records, sync `main`).
+- **Owner actions (ING-002):** run `pnpm db:migrate:deploy`, unlock once, delete the live-check token file and revoke the token.
+- **Next:** Phase 06 (ING-003) needs separate planning approval. Do not start it.
+
+### Previous checkpoint (ING-002 complete)
 
 **ING-002 complete and published (20 December 2026).** PR [#9](https://github.com/Vruxak21/engineering-intelligence/pull/9), merge `9a88ba3`. See [ING-002-remediation.md](../docs/reports/ING-002-remediation.md), section 9.
 

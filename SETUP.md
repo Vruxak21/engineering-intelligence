@@ -25,6 +25,56 @@ The defaults work without an environment file. For overrides, copy .env.example 
 
 The API development command uses Node watch mode behind a minimal launcher. Invalid configuration and initial bind failures stop the complete development command nonzero. Successful startup retains hot reload. A direct or process-group SIGINT/SIGTERM terminates owned API processes. The worker follows a separate lifecycle contract: source and compiled worker processes handle signals and exit zero after cleanup; pnpm wrappers may reflect the intentional process-group signal as a signal status.
 
+## One command
+
+`pnpm dev:up` brings the whole local stack up; `pnpm dev:down` stops what it started. The separate `pnpm dev`, `dev:*`, `infra:*` and `db:*` commands are unchanged.
+
+`pnpm dev:up` runs these steps in order and stops at the first failure:
+
+1. Preflight: Node 24, installed dependencies, valid `API_PORT` / `WEB_PORT` (shell, then `.env`, then `.local/infra.env`).
+2. If a previous `dev:up` is still fully running, it prints the URLs and exits. Stale entries are pruned and only the missing apps start.
+3. Docker: if `docker info` fails, it opens Docker Desktop and waits up to 180 s.
+4. Ollama (optional): if it is not reachable, it opens the Ollama app (default port 11434) or, for any other loopback port in `OLLAMA_BASE_URL`, starts `ollama serve` on that port. A failure, or a missing chat or embedding model, only prints a warning with an `ollama pull` hint. Models are never pulled automatically. A non-loopback `OLLAMA_BASE_URL` is refused.
+5. PostgreSQL: `node scripts/infra.mjs up` unless this checkout's Compose project already has its container running (see _Compose project_ below). If `POSTGRES_PORT` is taken by something else, it stops with a message and touches nothing.
+6. Database: `pnpm db:generate` when the Prisma client is missing, then `pnpm db:migrate:deploy` (skip with `--skip-migrate`). A failed migration stops before any app starts. It never runs `migrate reset` or `migrate dev`.
+7. Worker, API and web start in their own process groups. It waits for the worker's `ready` event, the API's `/health` and `/ready`, and the web page. If `API_PORT` or `WEB_PORT` is already taken, it stops with a message naming the port. An app that crashes during startup under `node --watch` fails the run at once, with the log path.
+
+On failure it stops, in reverse order, only what that run started, and leaves Docker Desktop and the Ollama app running.
+
+| Option                                          | Effect                                                                                                                                                                                                 |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm dev:up`                                   | Foreground. Output is prefixed `[api]`, `[worker]`, `[web]`. Ctrl+C stops it; a second Ctrl+C forces it.                                                                                               |
+| `pnpm dev:up --detach`                          | Returns once everything is ready. Output goes only to the log files.                                                                                                                                   |
+| `--skip-migrate`                                | Do not apply migrations.                                                                                                                                                                               |
+| `--exit-on-crash`                               | Stop everything if one app exits. By default the others keep running.                                                                                                                                  |
+| `pnpm dev:status`                               | State of Docker, Ollama, PostgreSQL and each app.                                                                                                                                                      |
+| `pnpm dev:logs [api\|worker\|web\|ollama] [-f]` | Show (or follow) the logs.                                                                                                                                                                             |
+| `pnpm dev:down`                                 | Stop the apps, `ollama serve` if `dev:up` started it, and PostgreSQL if `dev:up` started it.                                                                                                           |
+| `pnpm dev:down --infra`                         | Also stop PostgreSQL when it was already running before `dev:up`.                                                                                                                                      |
+| `--quit-ollama`, `--quit-docker`                | Also ask the Ollama app or Docker Desktop to quit, only if `dev:up` opened them. If the app declines (the Ollama app can refuse a scripted quit), it prints a warning; quit it from its menu bar icon. |
+
+Logs are in `.local/dev/logs/` (owner-only, rotated at 10 MB). State is in `.local/dev/state.json`; it records the Compose project and the web and API ports, so `dev:status` and `dev:down` act on the session that is actually running, and a repeated `dev:up` reuses its ports.
+
+### Compose project and second checkouts
+
+Every `docker compose` call uses `-p <project>`. The project is `engineering-intelligence` unless `EI_COMPOSE_PROJECT` names another one matching `engineering-intelligence-<suffix>` (lowercase letters, digits, hyphens). When `.local/infra.env` is first generated it records `EI_COMPOSE_PROJECT=…`, and from then on that checkout always uses the recorded project: an `EI_COMPOSE_PROJECT` in the shell that contradicts it is refused.
+
+A second checkout (for example a Git worktree) has no `.local/infra.env`. If the selected project already has containers, which belong to another checkout, `dev:up` and `infra:up` refuse to generate new credentials rather than attach to that database. Give the second checkout its own project and port:
+
+```sh
+EI_COMPOSE_PROJECT=engineering-intelligence-wt POSTGRES_PORT=55432 WEB_PORT=3210 API_PORT=3211 pnpm dev:up
+```
+
+Each project has its own container and volume. Removing a second checkout's test database is a manual step (`docker compose -p <project> --env-file .local/infra.env -f compose.yaml down -v`); the scripts never remove volumes.
+
+Ctrl+C or closing the terminal (SIGHUP) stops a foreground session the same way. A second Ctrl+C forces it: the apps are killed, and PostgreSQL or `ollama serve` started by `dev:up` stay recorded, so `pnpm dev:down` stops them later. During startup, a second Ctrl+C also abandons a slow rollback the same way. `pnpm dev:down` on a foreground session asks it to stop and waits up to 150 s for its own cleanup; it never stops things alongside it.
+
+If `dev:up` reports that another run holds the lock but none is running, the message names the lock file to remove.
+
+`pnpm dev:down` does **not**: quit Docker Desktop or the Ollama app (unless asked), stop PostgreSQL that was already running, remove containers or volumes (`compose stop` only, never `down -v`), reset the database, or stop any process it did not start. Before signalling a recorded process it checks that the pid still belongs to the same program, so a reused pid is never signalled. It never stops anything by port or by name.
+
+Platforms: macOS is the verified target. On Linux it starts Docker Desktop only through `systemctl --user start docker-desktop`; for Docker Engine it tells you to run `sudo systemctl start docker` and never calls sudo itself. On Windows it starts `Docker Desktop.exe` and stops apps with `taskkill /T`; this is best effort. With a non-default `DOCKER_HOST` or Docker context (OrbStack, Colima), start the engine yourself.
+
 ## Troubleshooting
 
 - If `pnpm dev:api` exits nonzero, verify `API_PORT` is a decimal integer from 1 through 65535 and that the selected port is not owned by another process.
