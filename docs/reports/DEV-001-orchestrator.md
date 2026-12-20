@@ -1,6 +1,6 @@
 # DEV-001 — One-command development orchestrator
 
-Status: implemented, tested, reviewed and remediated (20 December 2026). Kept separate from ING-002 and Phase 06. Decision record: [ADR 0008](../decisions/0008-dev-orchestrator.md). Usage: [SETUP.md](../../SETUP.md#one-command).
+Status: complete and published (20 December 2026). Kept separate from ING-002 and Phase 06. Decision record: [ADR 0008](../decisions/0008-dev-orchestrator.md). Usage: [SETUP.md](../../SETUP.md#one-command).
 
 ## 1. Scope
 
@@ -74,3 +74,15 @@ A fresh-context reviewer read the code and requirements, not the test report.
 - The Ollama app can decline a scripted quit; `--quit-ollama` then only warns.
 - Running `pnpm dev:up` in the main checkout applies pending migrations to the owner's development database (ING-002's migration is pending there). Use `--skip-migrate` or run `pnpm db:migrate:deploy` deliberately first.
 - Removing a second checkout's test database is manual (`docker compose -p <project> … down -v`); the scripts never remove volumes.
+
+## 6. Publication
+
+| Item | Value |
+| --- | --- |
+| Branch | `chore/dev-orchestrator` |
+| Implementation commit | `57cce9d16bdab452db91adef5077a937383ee84d` |
+| Pull request | [#11](https://github.com/Vruxak21/engineering-intelligence/pull/11), squash-merged with `--match-head-commit` |
+| Merge commit | `89e4fb081022b519c4bd988ffc26b087c10bd653`; tree `f2304fa0b358ad9ccda6a6a276c496e729ce160f`, identical to the implementation commit |
+| Protections | `main` unprotected; squash merge allowed; no hosted workflow active |
+| Fresh remote clone (head `57cce9d`) | Frozen install 0; typecheck, lint, format 0; unit 614 passed, 5 skipped; UI 81 passed; build 0; audit no known vulnerabilities; setup check OK; integration 85 passed |
+| Synchronization | Local `main` fast-forwarded; `main` = `origin/main` = `89e4fb0` |

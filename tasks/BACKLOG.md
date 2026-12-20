@@ -5,7 +5,7 @@
 | UI-001 | Foundational UI, product identity and design system | Complete ([PR #4](https://github.com/Vruxak21/engineering-intelligence/pull/4), merge `f291e6dfedc34e0cd947eebf80f75015b25ee47c`) |
 | ING-001 | Public repository import vertical slice | Complete ([PR #6](https://github.com/Vruxak21/engineering-intelligence/pull/6), merge `2c8cb45d208fcaecdbef3b15bf767a2c29cdac08`) |
 | ING-002 | Private GitHub repository import (Phase 05) | Complete: PR [#9](https://github.com/Vruxak21/engineering-intelligence/pull/9), merge `9a88ba3` ([plan](../docs/reports/ING-002-plan.md), [testing](../docs/reports/ING-002-testing.md), [review](../docs/reports/ING-002-review.md), [remediation](../docs/reports/ING-002-remediation.md)) |
-| DEV-001 | One-command development orchestrator | Verified; publication in progress ([report](../docs/reports/DEV-001-orchestrator.md)) |
+| DEV-001 | One-command development orchestrator | Complete: PR [#11](https://github.com/Vruxak21/engineering-intelligence/pull/11), merge `89e4fb0` ([report](../docs/reports/DEV-001-orchestrator.md)) |
 | ING-003 | ZIP and local-folder import (Phase 06; moved from ING-002 by owner decision Q10) | Planned; not started |
 | IDX-001 | Parsing and revision-aware indexing | Planned |
 | RET-001 | Hybrid retrieval and cited chat | Planned |
