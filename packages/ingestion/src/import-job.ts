@@ -20,7 +20,7 @@ import {
   type ImportErrorCode,
 } from "./errors.ts";
 import { freeBytes, restrictToOwner } from "./fs-utils.ts";
-import type { GitRunner } from "./git.ts";
+import type { GitAuth, GitRunner } from "./git.ts";
 import type { GitHubMetadataResult } from "./github-metadata.ts";
 import { overallPercent } from "./progress.ts";
 
@@ -33,6 +33,9 @@ export type ImportStatusValue =
   | "succeeded"
   | "failed"
   | "cancelled";
+
+export type RepositoryAccess =
+  { mode: "anonymous" } | { mode: "connection"; connectionId: string | null };
 
 /** The subset of the repository store the import job needs (structurally typed). */
 export type ImportJobStore = {
@@ -49,6 +52,11 @@ export type ImportJobStore = {
       name: string;
       canonicalUrl: string;
       storageId: string;
+      /**
+       * ING-002: anonymous public import, or a private import through a GitHub connection
+       * (connectionId null when that connection was removed).
+       */
+      access?: RepositoryAccess;
       currentSnapshot: {
         id: string;
         commitSha: string;
@@ -73,6 +81,7 @@ export type ImportJobStore = {
       description?: string | null;
       archived?: boolean | null;
       remoteSizeKb?: number | null;
+      visibility?: "public" | "private" | null;
     },
     fence: { importId: string; workerId: string },
   ): Promise<boolean>;
@@ -176,7 +185,24 @@ export type ImportJobDependencies = {
     owner: string,
     repo: string,
     signal: AbortSignal,
+    auth?: GitAuth,
   ) => Promise<GitHubMetadataResult>;
+  /**
+   * ING-002: decrypts a connection's token just before it is needed. Throws an ImportError
+   * (`credential_expired`, `credential_invalid`, `credential_unavailable`,
+   * `connection_missing`). Undefined means private imports cannot run.
+   */
+  resolveCredential?: (connectionId: string) => Promise<GitAuth>;
+  /**
+   * ING-002: records that GitHub rejected a connection's token. Best effort. Review R-04:
+   * it receives the token version this attempt used, so a stalled attempt cannot mark a
+   * token invalid after the owner replaced it, and it is called only while this worker
+   * still owns the import.
+   */
+  onCredentialRejected?: (
+    connectionId: string,
+    tokenVersion: number | undefined,
+  ) => Promise<void>;
   /** TEST ONLY: maps a repository to a local fixture remote. */
   remoteUrlFor?: (repository: { canonicalUrl: string }) => string;
   heartbeatIntervalMs?: number;
@@ -317,6 +343,8 @@ export async function runRepositoryImport(
 
   // True from the publication call until it returns a definite answer.
   let publishUncertain = false;
+  // R-04: the token version the attempt used, for fencing a rejection.
+  let credentialVersion: number | undefined;
 
   async function cleanup() {
     if (temporaryRelative)
@@ -371,9 +399,22 @@ export async function runRepositoryImport(
     const remote = deps.remoteUrlFor
       ? deps.remoteUrlFor(claimed.repository)
       : claimed.repository.canonicalUrl;
+    // ING-002: a private repository is fetched with its connection's token, resolved only
+    // now and kept only in this attempt's local scope. A disconnected private repository
+    // is never fetched anonymously.
+    const access = claimed.repository.access ?? { mode: "anonymous" as const };
+    let auth: GitAuth | undefined;
+    if (access.mode === "connection") {
+      if (!access.connectionId) throw new ImportError("connection_missing");
+      if (!deps.resolveCredential)
+        throw new ImportError("credential_unavailable");
+      auth = await deps.resolveCredential(access.connectionId);
+      credentialVersion = auth.tokenVersion;
+    }
     const head = await deps.git.lsRemoteHead(remote, {
       signal,
       timeoutMs: 60_000,
+      auth,
     });
     signal.throwIfAborted();
 
@@ -387,8 +428,10 @@ export async function runRepositoryImport(
         claimed.repository.owner,
         claimed.repository.name,
         signal,
+        auth,
       );
       if (metadata.status === "ok") {
+        metadataUpdate.visibility = metadata.metadata.visibility;
         metadataUpdate.description = metadata.metadata.description;
         metadataUpdate.archived = metadata.metadata.archived;
         metadataUpdate.remoteSizeKb = metadata.metadata.sizeKb;
@@ -450,6 +493,7 @@ export async function runRepositoryImport(
         state.percent = overallPercent("cloning", progress.percent);
         state.receivedBytes = progress.receivedBytes;
       },
+      auth,
     });
     const commitSha = await deps.git.resolveCommit(
       cloneDirectory,
@@ -620,6 +664,20 @@ export async function runRepositoryImport(
     }
     const code = errorFrom(reason instanceof ImportError ? reason : error);
     emit({ event: "import_failed", code });
+    const failedAccess = claimed.repository.access;
+    // R-04: record a rejected token only while this worker still owns the import (the
+    // requeue or finish below confirms that) and only for the token version it used.
+    const rejectCredential = async () => {
+      if (
+        code === "credential_invalid" &&
+        failedAccess?.mode === "connection" &&
+        failedAccess.connectionId &&
+        deps.onCredentialRejected
+      )
+        await deps
+          .onCredentialRejected(failedAccess.connectionId, credentialVersion)
+          .catch(() => undefined);
+    };
     if (isTransientImportError(code) && claimed.attempt < claimed.maxAttempts) {
       const requeued = await deps.store.requeueImport(importId, workerId, {
         code,
@@ -636,7 +694,9 @@ export async function runRepositoryImport(
       code,
       message: IMPORT_ERROR_MESSAGES[code],
     });
-    return finished ? { outcome: "failed", code } : { outcome: "lost" };
+    if (!finished) return { outcome: "lost" };
+    await rejectCredential();
+    return { outcome: "failed", code };
   } finally {
     clearInterval(ticker);
     deps.shutdownSignal?.removeEventListener("abort", onShutdown);

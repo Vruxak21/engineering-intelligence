@@ -67,6 +67,13 @@ export type Repository = {
   archived: boolean | null;
   remoteSizeKb: number | null;
   status: RepositoryDisplayStatus;
+  /** ING-002: how imports reach GitHub. `disconnected` = private, connection removed. */
+  access: {
+    state: "anonymous" | "connected" | "disconnected";
+    connectionId: string | null;
+    connectionLabel: string | null;
+  };
+  visibility: "public" | "private" | null;
   currentSnapshot: SnapshotSummary | null;
   latestImport: ImportSummary | null;
   createdAt: string;
@@ -110,22 +117,64 @@ export class RepositoryRequestError extends Error {
 const GENERIC_ERROR =
   "The request could not be completed. Check that the local API is running.";
 
+/**
+ * Review R-01: the binding half of the session secret. Browsers scope localStorage to
+ * scheme, host and port, so another local port cannot read it, while every tab of this
+ * origin shares it. It is useless without the HttpOnly cookie half.
+ */
+const BINDING_STORAGE_KEY = "revfolio.sessionBinding";
+const BINDING_PATTERN = /^[0-9a-f]{64}$/;
+
+function storage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function sessionBinding(): string | null {
+  const value = storage()?.getItem(BINDING_STORAGE_KEY) ?? null;
+  return value && BINDING_PATTERN.test(value) ? value : null;
+}
+
+export function storeSessionBinding(value: string) {
+  if (BINDING_PATTERN.test(value))
+    storage()?.setItem(BINDING_STORAGE_KEY, value);
+}
+
+export function clearSessionBinding() {
+  storage()?.removeItem(BINDING_STORAGE_KEY);
+}
+
+/** Sends the browser to the unlock page, returning here afterwards (ING-002 Q13). */
+export function redirectToUnlock() {
+  if (typeof window === "undefined") return;
+  if (window.location.pathname === "/unlock") return;
+  const next = `${window.location.pathname}${window.location.search}`;
+  window.location.assign(`/unlock?next=${encodeURIComponent(next)}`);
+}
+
 async function request<T>(
   path: string,
   init: {
-    method?: "GET" | "POST" | "DELETE";
+    method?: "GET" | "POST" | "PUT" | "DELETE";
     body?: unknown;
     signal?: AbortSignal;
   } = {},
 ): Promise<T> {
   let response: Response;
+  const binding = sessionBinding();
   try {
     response = await fetch(path, {
       method: init.method ?? "GET",
-      headers:
-        init.body !== undefined
-          ? { "content-type": "application/json", accept: "application/json" }
-          : { accept: "application/json" },
+      headers: {
+        accept: "application/json",
+        ...(init.body !== undefined
+          ? { "content-type": "application/json" }
+          : {}),
+        ...(binding ? { "x-revfolio-binding": binding } : {}),
+      },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
       cache: "no-store",
       credentials: "same-origin",
@@ -143,6 +192,14 @@ async function request<T>(
     data = await response.json();
   } catch {
     data = null;
+  }
+  if (
+    response.status === 401 &&
+    (data as { error?: { code?: unknown } } | null)?.error?.code ===
+      "authentication_required"
+  ) {
+    clearSessionBinding();
+    redirectToUnlock();
   }
   if (!response.ok) {
     const body = (data && typeof data === "object" ? data : {}) as Record<
@@ -299,4 +356,170 @@ export function isImportActive(status: ImportStatus | undefined) {
   return (
     status === "queued" || status === "running" || status === "cancel_requested"
   );
+}
+
+// --------------------------------------------------------------- ING-002
+
+export type ConnectionStatus = "active" | "invalid" | "expired";
+
+export type GitHubConnection = {
+  id: string;
+  label: string;
+  githubLogin: string;
+  status: ConnectionStatus;
+  expiresAt: string | null;
+  expiresSource: "github" | "owner" | "unknown";
+  lastValidatedAt: string | null;
+  lastErrorCode: string | null;
+  repositoryCount: number;
+  activeImportCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DiscoveredRepository = {
+  owner: string;
+  name: string;
+  private: boolean;
+  archived: boolean;
+  defaultBranch: string | null;
+  description: string | null;
+  sizeKb: number | null;
+  inProject: boolean;
+};
+
+export type BatchResult = {
+  owner: string;
+  name: string;
+  status: string;
+  repositoryId?: string;
+  importId?: string;
+  /** When GitHub rate-limited this item, the time it may be retried (R-09). */
+  retryAt?: string;
+};
+
+export const MAX_BATCH_IMPORT = 20;
+const EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** True when the token expires within seven days (Q9) and has not expired yet. */
+export function expiresSoon(connection: GitHubConnection, now = Date.now()) {
+  if (!connection.expiresAt || connection.status !== "active") return false;
+  const remaining = Date.parse(connection.expiresAt) - now;
+  return remaining > 0 && remaining <= EXPIRY_WARNING_MS;
+}
+
+const id = (value: string) => encodeURIComponent(value);
+
+export const githubClient = {
+  listConnections: (signal?: AbortSignal) =>
+    request<{ connections: GitHubConnection[] }>("/api/github/connections", {
+      signal,
+    }),
+  addConnection: (body: {
+    label: string;
+    token: string;
+    expiresOn?: string | null;
+  }) =>
+    request<{ connection: GitHubConnection }>("/api/github/connections", {
+      method: "POST",
+      body,
+    }),
+  validate: (connectionId: string) =>
+    request<{ connection: GitHubConnection }>(
+      `/api/github/connections/${id(connectionId)}/validate`,
+      { method: "POST", body: {} },
+    ),
+  replaceToken: (
+    connectionId: string,
+    body: { token: string; expiresOn?: string | null },
+  ) =>
+    request<{ connection: GitHubConnection }>(
+      `/api/github/connections/${id(connectionId)}/token`,
+      { method: "PUT", body },
+    ),
+  update: (
+    connectionId: string,
+    body: { label?: string; expiresOn?: string | null },
+  ) =>
+    request<{ connection: GitHubConnection }>(
+      `/api/github/connections/${id(connectionId)}`,
+      { method: "PUT", body },
+    ),
+  remove: (connectionId: string) =>
+    request<void>(`/api/github/connections/${id(connectionId)}`, {
+      method: "DELETE",
+    }),
+  discover: (
+    connectionId: string,
+    options: {
+      page: number;
+      visibility: "private" | "all";
+      projectId?: string;
+    },
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams({
+      page: String(options.page),
+      visibility: options.visibility,
+    });
+    if (options.projectId) query.set("projectId", options.projectId);
+    return request<{
+      repositories: DiscoveredRepository[];
+      nextPage: number | null;
+    }>(`/api/github/connections/${id(connectionId)}/repositories?${query}`, {
+      signal,
+    });
+  },
+  importPrivate: (projectId: string, url: string, connectionId: string) =>
+    request<{ repositoryId: string; importId: string }>(
+      `/api/projects/${id(projectId)}/repositories/private`,
+      { method: "POST", body: { url, connectionId } },
+    ),
+  importBatch: (
+    projectId: string,
+    connectionId: string,
+    repositories: { owner: string; name: string }[],
+  ) =>
+    request<{ results: BatchResult[] }>(
+      `/api/projects/${id(projectId)}/repositories/batch`,
+      { method: "POST", body: { connectionId, repositories } },
+    ),
+  rebind: (repositoryId: string, connectionId: string) =>
+    request<{ repository: Repository }>(
+      `/api/repositories/${id(repositoryId)}/connection`,
+      { method: "POST", body: { connectionId } },
+    ),
+};
+
+export const sessionClient = {
+  async unlock(accessKey: string) {
+    const result = await request<{
+      authenticated: true;
+      binding?: string;
+      expiresAt: string | null;
+    }>("/api/session", { method: "POST", body: { accessKey } });
+    if (typeof result.binding === "string") storeSessionBinding(result.binding);
+    return { authenticated: true as const, expiresAt: result.expiresAt };
+  },
+  async signOut() {
+    try {
+      await request<void>("/api/session", { method: "DELETE" });
+    } finally {
+      clearSessionBinding();
+    }
+  },
+  async signOutEverywhere() {
+    try {
+      await request<void>("/api/sessions", { method: "DELETE" });
+    } finally {
+      clearSessionBinding();
+    }
+  },
+};
+
+/** Safe post-unlock destination: a same-origin path only. */
+export function safeNextPath(value: string | null) {
+  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/";
+  if (value.includes("\\") || /[\u0000-\u001f]/.test(value)) return "/";
+  return value.startsWith("/unlock") ? "/" : value;
 }

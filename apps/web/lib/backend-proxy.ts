@@ -23,6 +23,48 @@ const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_STORE = { "cache-control": "no-store, max-age=0" } as const;
 
+/**
+ * ING-002 local session, split in two halves (review R-01). The cookie half lives only in
+ * this HttpOnly, SameSite=Strict cookie. The binding half lives in Revfolio's own page
+ * storage, which browsers scope to scheme, host and port, and the page sends it as the
+ * `x-revfolio-binding` header. Fastify needs both, so a cookie that reached another local
+ * port is useless. Client-supplied `x-revfolio-session` headers are never forwarded.
+ */
+export const SESSION_COOKIE = "revfolio_session";
+export const BINDING_HEADER = "x-revfolio-binding";
+const SESSION_HALF = /^[0-9a-f]{64}$/;
+/** Matches MAX_SESSION_CANDIDATES in apps/api/src/local-auth.ts. */
+const MAX_SESSION_CANDIDATES = 4;
+
+/**
+ * The last few well-formed session cookie values, in the order the browser sent them.
+ * Another local port can plant same-name cookies with longer paths, which browsers send
+ * first; Revfolio's own cookie has the shortest path (`/`), so it is always sent last and
+ * keeping the last candidates means planted cookies cannot push it out (R-01). Node
+ * already bounds the header size, so a padded Cookie header is parsed, not refused. A
+ * cookie planted with the same name, host and path replaces ours: that signs the owner
+ * out but discloses nothing.
+ */
+export function sessionsFromRequest(request: Request): string[] {
+  const header = request.headers.get("cookie");
+  if (!header) return [];
+  const values: string[] = [];
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() !== SESSION_COOKIE) continue;
+    const value = part.slice(index + 1).trim();
+    if (SESSION_HALF.test(value) && !values.includes(value)) values.push(value);
+  }
+  return values.slice(-MAX_SESSION_CANDIDATES);
+}
+
+/** The binding half the page sent, if well formed. */
+export function bindingFromRequest(request: Request): string | null {
+  const value = request.headers.get(BINDING_HEADER);
+  return value && SESSION_HALF.test(value) ? value : null;
+}
+
 export function isUuid(value: string) {
   return UUID.test(value);
 }
@@ -168,7 +210,7 @@ async function readRequestJson(
 }
 
 export type ProxyOptions = {
-  method: "GET" | "POST" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "DELETE";
   /** Backend path built only from constants and validated identifiers. */
   path: string;
   /** Query parameter names the backend route declares; any other name is rejected. */
@@ -182,7 +224,7 @@ export async function handleProxyRequest(
   options: ProxyOptions,
 ): Promise<Response> {
   const mutation = options.method !== "GET";
-  const jsonBody = options.method === "POST";
+  const jsonBody = options.method === "POST" || options.method === "PUT";
   const guard = guardRequest(request, { mutation, jsonBody });
   if (!guard.ok) return guard.response;
 
@@ -219,6 +261,8 @@ export async function handleProxyRequest(
     AbortSignal.timeout(PROXY_TIMEOUT_MS),
   ]);
   const fetchImpl = options.fetchImpl ?? fetch;
+  const sessions = sessionsFromRequest(request);
+  const binding = bindingFromRequest(request);
   let response: Response;
   try {
     response = await fetchImpl(url, {
@@ -226,6 +270,12 @@ export async function handleProxyRequest(
       headers: {
         accept: "application/json",
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        ...(sessions.length && binding
+          ? {
+              "x-revfolio-session": sessions.join(","),
+              [BINDING_HEADER]: binding,
+            }
+          : {}),
       },
       body,
       cache: "no-store",
@@ -311,7 +361,7 @@ export function proxyIdRoute(
   return async (request: Request, context: RouteContext) => {
     const guard = guardRequest(request, {
       mutation: method !== "GET",
-      jsonBody: method === "POST",
+      jsonBody: method === "POST" || method === "PUT",
     });
     if (!guard.ok) return guard.response;
     const id = await uuidParam(context.params);

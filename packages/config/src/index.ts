@@ -201,3 +201,76 @@ export function importEnv(env: NodeJS.ProcessEnv): ImportEnv {
   }
   return importEnvSchema.parse(cleaned);
 }
+
+const LOOPBACK_HTTP_ORIGIN = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
+
+/**
+ * ING-002 credential and local-access settings.
+ *
+ * - EI_CREDENTIAL_KEY_FILE: owner-only key that encrypts GitHub tokens (Q12).
+ * - EI_ACCESS_KEY_FILE: owner-only key that unlocks the web app (Q13).
+ * - EI_TEST_MODE with EI_TEST_GITHUB_API_ORIGIN / EI_TEST_GIT_REMOTE_ORIGIN: TEST ONLY
+ *   (Q11). They point GitHub REST calls and Git remotes at loopback fake servers, accept
+ *   only http://127.0.0.1:<port>, and are ignored unless EI_TEST_MODE is exactly "1".
+ */
+export const securityEnvSchema = z
+  .object({
+    EI_CREDENTIAL_KEY_FILE: z
+      .string()
+      .min(1)
+      .default(".local/secrets/credentials.key"),
+    EI_ACCESS_KEY_FILE: z.string().min(1).default(".local/secrets/access.key"),
+    EI_TEST_MODE: z.enum(["0", "1"]).default("0"),
+    EI_TEST_GITHUB_API_ORIGIN: z
+      .string()
+      .regex(LOOPBACK_HTTP_ORIGIN, "must be http://127.0.0.1:<port>")
+      .optional(),
+    EI_TEST_GIT_REMOTE_ORIGIN: z
+      .string()
+      .regex(LOOPBACK_HTTP_ORIGIN, "must be http://127.0.0.1:<port>")
+      .optional(),
+  })
+  .transform((value) => ({
+    credentialKeyFile: value.EI_CREDENTIAL_KEY_FILE,
+    accessKeyFile: value.EI_ACCESS_KEY_FILE,
+    testGitHubApiOrigin:
+      value.EI_TEST_MODE === "1" ? value.EI_TEST_GITHUB_API_ORIGIN : undefined,
+    testGitRemoteOrigin:
+      value.EI_TEST_MODE === "1" ? value.EI_TEST_GIT_REMOTE_ORIGIN : undefined,
+  }));
+
+export type SecurityEnv = z.infer<typeof securityEnvSchema>;
+
+/**
+ * Review R-06: the test seams send real tokens to plain-HTTP loopback servers, so normal
+ * operation must never honour them, even if `EI_TEST_MODE=1` was left in `.env`. This is
+ * an allowlist: test mode is honoured only when `NODE_ENV=test` (set by the test runners,
+ * never by `pnpm dev`, `dev:up` or `start:*`) and never by the built entry points
+ * (`dist/`). Everything else refuses to start. Returns the reason to refuse, or null.
+ */
+export function testModeRefusal(
+  env: NodeJS.ProcessEnv,
+  entryUrl: string,
+): string | null {
+  if (env.EI_TEST_MODE !== "1") return null;
+  if (/[\\/]dist[\\/]/.test(entryUrl))
+    return "EI_TEST_MODE=1 is for tests only and is refused by the built application. Remove it from the environment and .env.";
+  if (env.NODE_ENV !== "test")
+    return "EI_TEST_MODE=1 is for tests only and is honoured only when NODE_ENV=test. Remove it from the environment and .env.";
+  return null;
+}
+
+export function securityEnv(env: NodeJS.ProcessEnv): SecurityEnv {
+  const cleaned: Record<string, string> = {};
+  for (const key of [
+    "EI_CREDENTIAL_KEY_FILE",
+    "EI_ACCESS_KEY_FILE",
+    "EI_TEST_MODE",
+    "EI_TEST_GITHUB_API_ORIGIN",
+    "EI_TEST_GIT_REMOTE_ORIGIN",
+  ]) {
+    const value = env[key];
+    if (value !== undefined && value !== "") cleaned[key] = value;
+  }
+  return securityEnvSchema.parse(cleaned);
+}

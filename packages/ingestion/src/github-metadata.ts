@@ -1,7 +1,17 @@
 import { ImportError } from "./errors.ts";
+import {
+  classifyGitHubFailure,
+  GITHUB_API_ORIGIN,
+  readBounded,
+  type FetchLike,
+} from "./github-api.ts";
+
+export type { FetchLike } from "./github-api.ts";
 
 /**
- * Optional anonymous GitHub REST metadata (description, archived flag, approximate size).
+ * Optional GitHub REST metadata (description, archived flag, approximate size, visibility).
+ * Anonymous for public imports; authenticated with the connection's token for private
+ * imports (ING-002).
  *
  * The Git transfer is authoritative; this lookup only enriches the record and enables an
  * early size check. It sends nothing but the public owner/repository path, follows no
@@ -15,6 +25,7 @@ export type GitHubMetadata = {
   archived: boolean | null;
   sizeKb: number | null;
   defaultBranch: string | null;
+  visibility: "public" | "private" | null;
 };
 
 export type GitHubMetadataResult =
@@ -24,36 +35,7 @@ export type GitHubMetadataResult =
       reason: "rate_limited" | "network" | "unexpected";
     };
 
-const API_ORIGIN = "https://api.github.com";
-const MAX_BODY_BYTES = 256 * 1024;
 const MAX_DESCRIPTION_LENGTH = 500;
-
-export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
-
-async function readBounded(response: Response, signal: AbortSignal) {
-  if (!response.body) return null;
-  const declared = response.headers.get("content-length");
-  if (declared !== null && Number(declared) > MAX_BODY_BYTES) return null;
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      signal.throwIfAborted();
-      if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > MAX_BODY_BYTES) {
-        await reader.cancel().catch(() => undefined);
-        return null;
-      }
-      chunks.push(chunk.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
 
 function sanitizeDescription(value: unknown) {
   if (typeof value !== "string") return null;
@@ -72,6 +54,10 @@ export async function fetchGitHubMetadata(
     signal?: AbortSignal;
     timeoutMs?: number;
     fetchImpl?: FetchLike;
+    /** The connection's token, for private repositories (never logged or returned). */
+    token?: string;
+    /** Test-only loopback API origin; production always uses api.github.com. */
+    apiOrigin?: string;
   } = {},
 ): Promise<GitHubMetadataResult> {
   const timeout = AbortSignal.timeout(options.timeoutMs ?? 5000);
@@ -82,7 +68,7 @@ export async function fetchGitHubMetadata(
   let response: Response;
   try {
     response = await fetchImpl(
-      `${API_ORIGIN}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      `${options.apiOrigin ?? GITHUB_API_ORIGIN}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
       {
         method: "GET",
         redirect: "manual",
@@ -92,6 +78,9 @@ export async function fetchGitHubMetadata(
           accept: "application/vnd.github+json",
           "user-agent": "revfolio-local-import",
           "x-github-api-version": "2022-11-28",
+          ...(options.token
+            ? { authorization: `Bearer ${options.token}` }
+            : {}),
         },
       },
     );
@@ -100,6 +89,20 @@ export async function fetchGitHubMetadata(
     return { status: "unavailable", reason: "network" };
   }
 
+  if (options.token && response.status !== 200) {
+    // Authenticated: tell an invalid token apart from missing access and rate limits.
+    await response.body?.cancel().catch(() => undefined);
+    const failure = classifyGitHubFailure(response);
+    if (failure === "github_rate_limited")
+      return { status: "unavailable", reason: "rate_limited" };
+    if (failure === "credential_invalid")
+      throw new ImportError("credential_invalid");
+    if (failure === "not_found_or_no_access")
+      throw new ImportError("access_denied");
+    if (response.status >= 300 && response.status < 400)
+      throw new ImportError("repository_moved");
+    return { status: "unavailable", reason: "unexpected" };
+  }
   if (response.status === 404) {
     await response.body?.cancel().catch(() => undefined);
     throw new ImportError("not_found_or_private");
@@ -134,7 +137,9 @@ export async function fetchGitHubMetadata(
   if (!body || typeof body !== "object")
     return { status: "unavailable", reason: "unexpected" };
   const record = body as Record<string, unknown>;
-  if (record.private === true || record.visibility === "private")
+  const isPrivate = record.private === true || record.visibility === "private";
+  // An anonymous import must never fetch a private repository (ING-001 rule).
+  if (isPrivate && !options.token)
     throw new ImportError("not_found_or_private");
   const size = record.size;
   return {
@@ -149,6 +154,11 @@ export async function fetchGitHubMetadata(
       defaultBranch:
         typeof record.default_branch === "string"
           ? record.default_branch
+          : null,
+      visibility: isPrivate
+        ? "private"
+        : record.private === false
+          ? "public"
           : null,
     },
   };

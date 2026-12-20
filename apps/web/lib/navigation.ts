@@ -18,7 +18,7 @@ export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
   {
     href: "/repositories",
     label: "Repositories",
-    description: "Import public GitHub repositories into projects",
+    description: "Import public and private GitHub repositories into projects",
   },
   {
     href: "/status",
@@ -28,7 +28,7 @@ export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
   {
     href: "/settings",
     label: "Settings",
-    description: "Appearance and local instance preferences",
+    description: "Appearance, GitHub connections and session",
   },
 ] as const;
 
@@ -77,5 +77,6 @@ export function getPageTitle(pathname: string): string {
     isNavItemActive(item.href, pathname),
   );
   if (matched) return matched.label;
+  if (pathname === "/unlock") return "Unlock";
   return "Page not found";
 }

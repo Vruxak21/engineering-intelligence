@@ -10,6 +10,8 @@ export default defineConfig({
       "tests/infrastructure.test.ts",
       "tests/ingestion-integration.test.ts",
       "tests/ingestion-pipeline.test.ts",
+      "tests/ing002-integration.test.ts",
+      "tests/ing002-pipeline.test.ts",
     ],
   },
 });

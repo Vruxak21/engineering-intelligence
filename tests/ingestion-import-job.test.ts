@@ -697,6 +697,7 @@ describe("repository import job (local fixtures, real Git)", () => {
             archived: false,
             sizeKb: 10_000_000,
             defaultBranch: "main",
+            visibility: "public",
           },
         }),
       },
@@ -822,5 +823,154 @@ describe("Git runner isolation", () => {
       await expect(runner.lsRemoteHead(remote)).rejects.toThrow(
         "non-canonical",
       );
+  });
+});
+
+describe("ING-002 private repository imports", () => {
+  const CONNECTION = "22222222-2222-4222-8222-222222222222";
+  // Test-only token-shaped string; not a real credential.
+  const TOKEN = `github_pat_${"J0b5".repeat(20)}`;
+
+  it("never fetches a disconnected private repository anonymously", async () => {
+    fixture.commit(standardEntries());
+    const fake = createFakeImportStore({
+      access: { mode: "connection", connectionId: null },
+    });
+    let gitCalls = 0;
+    const base = dependencies(fake.store);
+    const result = await runRepositoryImport(
+      {
+        ...base,
+        git: {
+          ...base.git,
+          lsRemoteHead: async (...args) => {
+            gitCalls += 1;
+            return base.git.lsRemoteHead(...args);
+          },
+        },
+        resolveCredential: async () => ({ token: TOKEN }),
+      },
+      fake.importId,
+    );
+    expect(result.outcome).toBe("failed");
+    expect(fake.state.import.errorCode).toBe("connection_missing");
+    expect(gitCalls).toBe(0);
+  });
+
+  it("refuses a private import when no credential resolver is configured", async () => {
+    fixture.commit(standardEntries());
+    const fake = createFakeImportStore({
+      access: { mode: "connection", connectionId: CONNECTION },
+    });
+    const result = await runRepositoryImport(
+      dependencies(fake.store),
+      fake.importId,
+    );
+    expect(result.outcome).toBe("failed");
+    expect(fake.state.import.errorCode).toBe("credential_unavailable");
+  });
+
+  it("passes the resolved credential to every GitHub call", async () => {
+    fixture.commit(standardEntries());
+    const fake = createFakeImportStore({
+      access: { mode: "connection", connectionId: CONNECTION },
+    });
+    const base = dependencies(fake.store);
+    const seen: string[] = [];
+    const result = await runRepositoryImport(
+      {
+        ...base,
+        git: {
+          ...base.git,
+          lsRemoteHead: async (url, options = {}) => {
+            seen.push(`ls:${options.auth?.token === TOKEN}`);
+            // The local fixture remote needs no credentials.
+            return base.git.lsRemoteHead(url, { ...options, auth: undefined });
+          },
+          cloneBare: async (input) => {
+            seen.push(`clone:${input.auth?.token === TOKEN}`);
+            return base.git.cloneBare({ ...input, auth: undefined });
+          },
+        },
+        fetchMetadata: async (_owner, _repo, _signal, auth) => {
+          seen.push(`metadata:${auth?.token === TOKEN}`);
+          return { status: "unavailable", reason: "network" };
+        },
+        resolveCredential: async (id) => {
+          seen.push(`resolve:${id}`);
+          return { token: TOKEN };
+        },
+      },
+      fake.importId,
+    );
+    expect(result).toEqual({ outcome: "succeeded", unchanged: false });
+    expect(seen).toEqual([
+      `resolve:${CONNECTION}`,
+      "ls:true",
+      "metadata:true",
+      "clone:true",
+    ]);
+  });
+
+  it("reports a rejected token to the connection store, without the token", async () => {
+    fixture.commit(standardEntries());
+    const fake = createFakeImportStore({
+      access: { mode: "connection", connectionId: CONNECTION },
+    });
+    const base = dependencies(fake.store);
+    const rejected: string[] = [];
+    const events: string[] = [];
+    const result = await runRepositoryImport(
+      {
+        ...base,
+        git: {
+          ...base.git,
+          lsRemoteHead: async () => {
+            throw new ImportError("credential_invalid");
+          },
+        },
+        resolveCredential: async () => ({ token: TOKEN, tokenVersion: 3 }),
+        onCredentialRejected: async (id, version) => {
+          rejected.push(`${id}@${version}`);
+        },
+        onEvent: (event) => events.push(JSON.stringify(event)),
+      },
+      fake.importId,
+    );
+    expect(result.outcome).toBe("failed");
+    expect(fake.state.import.errorCode).toBe("credential_invalid");
+    // R-04: the rejection carries the token version the attempt used.
+    expect(rejected).toEqual([`${CONNECTION}@3`]);
+    expect(events.join("\n")).not.toContain(TOKEN);
+    expect(JSON.stringify(fake.state)).not.toContain(TOKEN);
+  });
+
+  it("does not report a rejected token once the import is no longer its own (R-04)", async () => {
+    fixture.commit(standardEntries());
+    const fake = createFakeImportStore({
+      access: { mode: "connection", connectionId: CONNECTION },
+    });
+    const base = dependencies(fake.store);
+    const rejected: string[] = [];
+    const result = await runRepositoryImport(
+      {
+        ...base,
+        git: {
+          ...base.git,
+          lsRemoteHead: async () => {
+            // Maintenance reassigned the stalled import before the 401 arrived.
+            fake.state.import.workerId = "another-worker";
+            throw new ImportError("credential_invalid");
+          },
+        },
+        resolveCredential: async () => ({ token: TOKEN, tokenVersion: 3 }),
+        onCredentialRejected: async (id, version) => {
+          rejected.push(`${id}@${version}`);
+        },
+      },
+      fake.importId,
+    );
+    expect(result.outcome).toBe("lost");
+    expect(rejected).toEqual([]);
   });
 });

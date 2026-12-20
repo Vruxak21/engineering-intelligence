@@ -24,6 +24,7 @@
     "tests/e2e/**",
     "tests/web-api-adapter.test.ts",
     "tests/web-adapter-formal.test.ts",
-    "tests/web-repository-proxy.test.ts"
+    "tests/web-repository-proxy.test.ts",
+    "tests/ing002-web-session.test.ts"
   ]
 }

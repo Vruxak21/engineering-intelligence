@@ -13,13 +13,13 @@ Optional after reviewing: commit the setup files yourself. Never commit secrets 
 
 From the repository root, select the Node version in `.node-version` for this shell (with fnm, `fnm use`). Verify `node --version` returns v24.24.0 and `pnpm --version` returns 12.26.0. Use `pnpm install --frozen-lockfile` after checkout. Internet access is needed to populate an empty dependency store.
 
-| Command                                                         | Purpose                                                                                                                                                          |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm dev`                                                      | Start all three development processes. Ctrl+C stops the group.                                                                                                   |
-| `pnpm dev:web`, `pnpm dev:api`, `pnpm dev:worker`               | Start one process. The web page is at http://127.0.0.1:3000/ and GET http://127.0.0.1:3001/health returns {"status":"ok"}. The worker prints a JSON ready event. |
-| `pnpm build`                                                    | Build the frontend and compile both Node services.                                                                                                               |
-| `pnpm start:web`, `pnpm start:api`, `pnpm start:worker`         | Start each production build in its own terminal.                                                                                                                 |
-| `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm test:ui`, `pnpm test:e2e` | Check types, lint, formatting, Node/API tests, React UI component tests and Playwright browser/accessibility tests, respectively. |
+| Command                                                                                          | Purpose                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`                                                                                       | Start all three development processes. Ctrl+C stops the group.                                                                                                   |
+| `pnpm dev:web`, `pnpm dev:api`, `pnpm dev:worker`                                                | Start one process. The web page is at http://127.0.0.1:3000/ and GET http://127.0.0.1:3001/health returns {"status":"ok"}. The worker prints a JSON ready event. |
+| `pnpm build`                                                                                     | Build the frontend and compile both Node services.                                                                                                               |
+| `pnpm start:web`, `pnpm start:api`, `pnpm start:worker`                                          | Start each production build in its own terminal.                                                                                                                 |
+| `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm test:ui`, `pnpm test:e2e` | Check types, lint, formatting, Node/API tests, React UI component tests and Playwright browser/accessibility tests, respectively.                                |
 
 The defaults work without an environment file. For overrides, copy .env.example to .env at the repository root and edit WEB_PORT or API_PORT. Use an unused port from 1 through 65535. Shell values take precedence. The worker has no listening port. The frontend launcher disables Next telemetry.
 
@@ -90,5 +90,67 @@ Imported clones live under `EI_DATA_DIR/repositories`. That directory is bound t
     ```
 
     Write the single JSON value it returns to `repositories/.ownership.json` with `0600` permissions. Then start the worker and check that it logs `storage_ownership` with `verified`.
+
+### Local access and private GitHub repositories (ING-002)
+
+**Apply the migration.** Run `pnpm db:migrate:deploy` once. It applies `20261219120000_ing_002_private_github`.
+
+**Unlock the app.**
+
+- The API creates the access key `.local/secrets/access.key` on its first start with a database. Run `pnpm auth:key` to print it, then enter it on the `/unlock` page.
+- The browser stays unlocked for up to 7 days, or 12 hours without use.
+- The session has two parts: an HttpOnly cookie, and a value Revfolio's page keeps in this site's browser storage (`revfolio.sessionBinding`). Other programs on other local ports can receive the cookie, but not the stored value, so they cannot use your session. Clearing site data for Revfolio signs the browser out. Another local program can still sign you out by overwriting the cookie, but it cannot use your session. Stop the API whenever the web app is stopped: otherwise another program, possibly another account's, could take over the web port and run its own page at Revfolio's address. On a shared machine, prefer an uncommon `WEB_PORT`.
+- **Re-authentication after upgrading.** The session format changed in the ING-002 review remediation (a cookie half and a browser-storage half). Sessions from earlier versions no longer match, so every browser goes to `/unlock` once and needs the access key again (`pnpm auth:key` prints it). Nothing else is lost: connections, tokens and repositories are unchanged.
+- If your browser offers to save the access key or a GitHub token, choose **Never**. Revfolio marks these fields with hints that some third-party password managers honour, but browsers' built-in managers may ignore them and still offer to save, and a saved value would sit outside Revfolio's protection.
+- **Settings → Session** signs this browser out, or every browser.
+- Replacing the key file (stop the API, delete the file, start the API) ends every session.
+
+**Key files.**
+
+- Both keys are 64 hex characters in owner-only files (`0600`) inside an owner-only directory (`0700`).
+- Symbolic links and other owners are refused.
+- Set `EI_ACCESS_KEY_FILE` or `EI_CREDENTIAL_KEY_FILE` to move them. Relative paths resolve from the project folder.
+- The credential key `.local/secrets/credentials.key` is created when you add the first connection.
+- **Back it up separately from database backups.** Without it, saved tokens cannot be decrypted, and Revfolio never replaces it automatically while tokens exist. If it is lost, disconnect every connection and add them again.
+
+**Recovering a damaged key file.** Revfolio refuses a key file that is empty, malformed, a symbolic link, owned by another user or readable by others, and never overwrites it. An empty or partial file can be left behind if the process stopped while creating it (review R-25). Settings shows `credential_unavailable`, or the unlock page `access_key_unavailable`.
+
+1. Stop the API and the worker.
+2. Check the file: `ls -l .local/secrets/`. A correct file is `-rw-------`, owned by you, 64 bytes.
+3. **Access key (`access.key`):** delete it. The API creates a new one on its next start, and every browser unlocks again with the new key from `pnpm auth:key`.
+4. **Credential key (`credentials.key`):**
+   - If it is only too open (for example `-rw-r--r--`), restore owner-only permissions with `chmod 600 .local/secrets/credentials.key` and `chmod 700 .local/secrets`.
+   - If you have a backup of the original, put it back with the permissions above.
+   - Otherwise, the saved tokens cannot be decrypted. Delete the file, start the API, then in **Settings → GitHub connections** disconnect each connection and add its token again. Revfolio creates the new key when the first connection is added. Repositories keep their imported files and can be rebound.
+5. Start the API and the worker.
+
+**Add a connection.**
+
+1. On GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained tokens** and create a token.
+   - Choose the repositories it may read.
+   - Grant **Contents: Read-only** and **Metadata: Read-only**.
+   - Set an expiry.
+   - Classic tokens are refused.
+2. In Revfolio, open **Settings → GitHub connections → Add connection** and paste the token. Revfolio checks it with GitHub, encrypts it, and never shows it again. If GitHub does not report an expiry, you can enter the date yourself; Revfolio warns seven days before it.
+3. On **Repositories**, choose **Private**, pick the connection, then paste a repository URL or use **Browse repositories** (up to 20 at once).
+
+**Replace or remove a token.**
+
+- **Replace token** needs a token for the same GitHub account, and works only while no import of its repositories is running.
+- **Disconnect** deletes the encrypted token. Repositories keep their imported files and are shown as _Disconnected_ until you choose another connection that can read them.
+
+**Revocation.** Revfolio does not revoke tokens on GitHub. After disconnecting, delete the token on GitHub under **Settings → Developer settings → Personal access tokens → Fine-grained tokens**, select the token, then **Delete**.
+
+**Test mode.** `EI_TEST_MODE=1` and the `EI_TEST_*_ORIGIN` variables are for automated tests only. The API and worker honour it only when `NODE_ENV=test`, which only the test runners set; `pnpm dev`, `pnpm start:*` and the built entry points refuse to start while it is set (`startup_failed`, reason `test_mode_refused`). Remove it from `.env` if you see that message.
+
+**Residual security limitations.** These are accepted for the single-owner local model (ADR 0007):
+
+- **Same-user programs.** Programs running as your own OS user can read the key files and the database credentials. During a clone, they can also read the Git process's environment. Use full-disk encryption, and avoid running untrusted software under the same account.
+- **Backups.** Database backups hold only ciphertext, which is safe only while `credentials.key` is stored apart from them.
+- **Password managers.** Browsers' built-in managers may still offer to save the access key or a token; choose Never.
+- **Cookie overwrite.** Another local program can overwrite the session cookie and sign you out. It cannot use your session.
+- **Port takeover.** While the web app is stopped, another program can bind its port and run a page at Revfolio's address. Stop the API with the web app; on a shared machine, use an uncommon `WEB_PORT`.
+- **Unlock limit.** The failed-attempt limit is per API process and resets on restart. It never blocks the correct key.
+- **Token revocation.** Revfolio does not revoke tokens on GitHub. Revoke them yourself when you disconnect.
 
 The GitHub Actions workflow is stored as `.github/workflows/quality.yml.disabled`. After the owner verifies free runner eligibility and approves activation, rename it to `quality.yml`. Its push and pull request triggers then take effect on GitHub. Local quality commands use the same tools.

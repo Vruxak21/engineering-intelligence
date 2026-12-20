@@ -99,3 +99,48 @@ pnpm 12 checks the lockfile against `minimumReleaseAge` and `trustPolicy` before
 - A UI regression test counts only once it has been shown to fail with its fix removed.
 - When the active GitHub CLI account is not the repository owner, pass the owner's token per command (`GH_TOKEN=$(gh auth token --user <owner>)`) instead of switching the global account.
 - Long verification scripts should record each step's result as it finishes, so an interrupted run can be resumed from the failed step rather than repeated.
+
+## 19 December 2026 — ING-002 implementation
+
+- A test that runs real application source through a symlink resolves `import.meta.url` to the real checkout, so the code's "repository root" is the developer's checkout. Startup code must not create files (such as key files) unless the feature that needs them is actually configured.
+- Fastify `onRequest` hooks also run for unmatched routes, so a fail-closed check returns `401` instead of `404` for unknown paths when no session is present. Mark only the intended routes `public`.
+- Git's message for a missing or unreachable private repository starts with `remote: Repository not found.`. Test classification against realistic stderr, not a shortened sample.
+- Keep secrets out of browser JavaScript entirely. Have the Next.js route handler move the session secret from the API response into an HttpOnly cookie, and forward it to the API as a header. Never forward a client-supplied session header.
+
+## 20 December 2026 — ING-002 formal testing
+
+- Integration suites that share one database must not depend on file order. Vitest reorders files between runs, so a suite must clean up rows that another suite's assertions count (for example claimed imports or stored ciphertext under a different key), and must not assume another suite created shared schemas such as `pgboss`.
+- `timestamptz` keeps microseconds, but a JavaScript `Date` keeps milliseconds. Match test rows by a key, never by a round-tripped timestamp.
+- Without a server message, Git reports an HTTP 404 as ``fatal: repository '<url>/' not found``; `remote: Repository not found.` appears only when the server sends that text. Make fixtures behave like the real server, and classify both forms.
+- A synchronous child-process call blocks Vitest's timeouts. An `execFileSync` with stdin input hung for 14 minutes on macOS. Prefer files or async spawns with timeouts in fixtures.
+- A test that edits a real source file and restores it in `finally` can leave the edit behind if the test times out. Edit a copy, or give the test a timeout longer than its internal waits.
+- In a script that samples the process table during a child run, start the child with async `spawn`. A synchronous `spawnSync` stops the sampler.
+- A checkbox's accessible name includes its label's badges and description. Match names by prefix, not exactly.
+
+## 20 December 2026 — ING-002 remediation
+
+- A test that runs a dev server from a copied workspace needs only the package's own `node_modules` linked. pnpm refuses a symlinked root `node_modules` ("task run state directory").
+- A child-process timeout kills only the direct child. To prove a bound, stall a single-process command (such as `git credential-cache--daemon <socket>`), not a shell alias that leaves an orphan.
+- Find "every route" from the framework's own route table (Fastify `printRoutes`), and pin the count, so a new route cannot silently escape a security scan.
+- Scan for token windows with a non-repeating test token; a repeated pattern makes most windows identical and the scan weak.
+- A whole-suite log is shared state. Assertions about "no X logged" must look only at the lines the test itself produced.
+- Prove each new regression test fails with its fix removed (done here for T2-01 and the every-route scan), then restore the file byte for byte.
+
+## 20 December 2026 — ING-002 T2-05/T2-06 and formal review
+
+- A rule that applies to every route (refuse a credential outside its field) belongs in one framework hook (`preValidation`, after authentication), not in each handler; the every-route test then proves coverage.
+- Build token-shaped test values at run time (`"ghp_" + "Ab9".repeat(12)`) so scanners do not flag the source and no literal looks like a real credential.
+- Long integration runs on a laptop can be invalidated by system sleep: check `pmset -g log` when one test takes far longer than its own timeout, and wrap long runs in `caffeinate -i`.
+- Vitest runs previously failed files first; a suite that depends on being first (shared data directory claimed by a worker) fails in the run after an unrelated failure.
+- For a fresh-context review, give independent reviewers the code and the specs but not the testing report, then verify every finding at the cited lines before recording it.
+
+## 20 December 2026 — ING-002 review remediation
+
+- A cookie cannot be scoped to a port. To keep a local session from other ports, put a second half where only the origin can read it (`localStorage`) and require both halves on every server.
+- When several same-name cookies arrive, browsers send longer paths first. Revfolio's `Path=/` cookie is therefore last, so keep the last candidates.
+- Make test-only seams an allowlist (`NODE_ENV=test`), not a denylist. A development launcher that loads `.env` must not honour them.
+- `autocomplete="new-password"` invites browsers to generate and save a password. For secrets the owner must not save, use `off` plus third-party ignore hints, and document them only as hints.
+- A live region must already be in the page before its message is set, or screen readers may stay silent.
+- An end-to-end test that clicks a form button and then navigates at once races the response. Wait for the redirect first.
+- Stopping a long integration run can leave its lock behind. Before removing the lock, check that its PID has exited and that its run ID matches the project you cleaned up.
+- A fresh-context review of the corrections found six incomplete fixes that the tests passed. Run it even after green suites.

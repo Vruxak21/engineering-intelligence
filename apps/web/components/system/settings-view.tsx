@@ -16,6 +16,10 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { StatusIndicator } from "@/components/ui/status-indicator";
+import {
+  GitHubConnectionsCard,
+  SessionCard,
+} from "@/components/github/github-connections";
 import { PRODUCT_IDENTITY } from "@/lib/brand";
 
 export function SettingsView() {
@@ -58,6 +62,8 @@ export function SettingsView() {
           <ThemeRadioCards />
         </CardContent>
       </Card>
+
+      <GitHubConnectionsCard />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
@@ -179,10 +185,12 @@ export function SettingsView() {
         </Card>
       </div>
 
+      <SessionCard />
+
       <Alert variant="neutral">
         <AlertTitle>Deferred configuration areas</AlertTitle>
         <AlertDescription>
-          Authentication accounts, workspace management and AI model selection
+          Multi-user accounts, workspace management and AI model selection
           controls are planned for upcoming releases and are intentionally
           omitted until those backend modules exist. Repository imports are
           managed on the Repositories page.

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../apps/api/src/app.ts";
+import { testAuth, withSession } from "./helpers/test-auth.ts";
 import type {
   RepositoryApiJobs,
   RepositoryApiStore,
@@ -71,7 +72,12 @@ afterEach(async () => {
 });
 
 function build(store = stubStore().store, jobs = stubJobs().jobs) {
-  app = createApp({ repositories: { store, jobs, maxAttempts: 3 } });
+  app = withSession(
+    createApp({
+      auth: testAuth(),
+      repositories: { store, jobs, maxAttempts: 3 },
+    }),
+  );
   return app;
 }
 

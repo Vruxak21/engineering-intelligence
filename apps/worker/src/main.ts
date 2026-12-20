@@ -3,8 +3,10 @@ import { fileURLToPath } from "node:url";
 import { isAbsolute, resolve } from "node:path";
 import {
   importEnv,
+  securityEnv,
   infrastructureEnv,
   requireDatabaseUrl,
+  testModeRefusal,
 } from "@local/config";
 import { createLocalStorage } from "@local/storage";
 import {
@@ -66,7 +68,18 @@ const workerLifecycle = createWorkerShutdown({
   },
 });
 
+// R-06: never run the test seams in normal operation.
+const testModeRefused = testModeRefusal(process.env, import.meta.url);
+
 async function initializeInfrastructure() {
+  if (testModeRefused) {
+    console.error(testModeRefused);
+    throw new Error("test_mode_refused");
+  }
+  if (process.env.EI_TEST_MODE === "1")
+    console.warn(
+      JSON.stringify({ service: "worker", event: "test_mode_enabled" }),
+    );
   if (!env.DATABASE_URL || !env.QUEUE_DATABASE_URL) return;
 
   database = await createInfrastructureDatabase(
@@ -91,6 +104,8 @@ async function initializeInfrastructure() {
     queueDatabaseUrl: requireDatabaseUrl(env, "QUEUE_DATABASE_URL"),
     storage,
     settings: importEnv(process.env),
+    security: securityEnv(process.env),
+    repositoryRoot,
     workerId: instanceId,
     isStopped: () => workerLifecycle.isStopped(),
   });
@@ -127,7 +142,7 @@ try {
     JSON.stringify({
       service: "worker",
       event: "startup_failed",
-      reason: "infrastructure",
+      reason: testModeRefused ? "test_mode_refused" : "infrastructure",
     }),
   );
   process.exitCode = 1;

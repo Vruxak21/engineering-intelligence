@@ -369,3 +369,11 @@ export async function createLocalStorage(
     cleanupTemporaryDirectory,
   };
 }
+
+export {
+  createSecretFile,
+  loadSecretFile,
+  readSecretFile,
+  SecretFileError,
+  type SecretFileProblem,
+} from "./secret-file.ts";

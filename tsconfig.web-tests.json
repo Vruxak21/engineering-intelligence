@@ -20,6 +20,7 @@
     "tests/web-api-adapter.test.ts",
     "tests/web-adapter-formal.test.ts",
     "tests/web-repository-proxy.test.ts",
+    "tests/ing002-web-session.test.ts",
     "tests/web/**/*.ts",
     "tests/web/**/*.tsx",
     "tests/e2e/**/*.ts"

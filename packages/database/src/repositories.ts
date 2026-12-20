@@ -64,10 +64,23 @@ export type SnapshotSummary = {
   publishedAt: string | null;
 };
 
+/**
+ * ING-002: how a repository is fetched. "anonymous" is a public import; "connected" uses a
+ * GitHub connection; "disconnected" is a private repository whose connection was removed
+ * (never treated as anonymous).
+ */
+export type RepositoryAccess = {
+  state: "anonymous" | "connected" | "disconnected";
+  connectionId: string | null;
+  connectionLabel: string | null;
+};
+
 export type RepositorySummary = {
   id: string;
   projectId: string;
   provider: "github";
+  access: RepositoryAccess;
+  visibility: "public" | "private" | null;
   owner: string;
   name: string;
   webUrl: string;
@@ -122,6 +135,9 @@ export type ClaimedImport = {
     name: string;
     canonicalUrl: string;
     storageId: string;
+    access:
+      | { mode: "anonymous" }
+      | { mode: "connection"; connectionId: string | null };
     currentSnapshot: {
       id: string;
       commitSha: string;
@@ -207,6 +223,7 @@ function mapImport(row: ImportRow): ImportSummary {
 const REPOSITORY_SELECT = `
 SELECT r.id, r.project_id, r.provider, r.owner, r.name, r.default_branch, r.description,
   r.archived, r.remote_size_kb, r.lifecycle, r.created_at, r.updated_at,
+  r.access_mode, r.connection_id, r.visibility, gc.label AS connection_label,
   s.id AS s_id, s.commit_sha AS s_commit_sha, s.ref_name AS s_ref_name,
   s.rules_version AS s_rules_version, s.file_count AS s_file_count,
   s.included_count AS s_included_count, s.excluded_count AS s_excluded_count,
@@ -219,6 +236,7 @@ SELECT r.id, r.project_id, r.provider, r.owner, r.name, r.default_branch, r.desc
   li.unchanged AS i_unchanged, li.requested_at AS i_requested_at,
   li.started_at AS i_started_at, li.finished_at AS i_finished_at
 FROM app.repositories r
+LEFT JOIN app.github_connections gc ON gc.id = r.connection_id
 LEFT JOIN app.repository_snapshots s ON s.id = r.current_snapshot_id
 LEFT JOIN LATERAL (
   SELECT * FROM app.repository_imports i
@@ -239,6 +257,10 @@ type RepositoryRow = Record<string, unknown> & {
   lifecycle: "active" | "deleting";
   created_at: Date;
   updated_at: Date;
+  access_mode: "anonymous" | "connection";
+  connection_id: string | null;
+  connection_label: string | null;
+  visibility: "public" | "private" | null;
 };
 
 function mapRepository(row: RepositoryRow): RepositorySummary {
@@ -289,6 +311,17 @@ function mapRepository(row: RepositoryRow): RepositorySummary {
     id: row.id,
     projectId: row.project_id,
     provider: "github",
+    access: {
+      state:
+        row.access_mode === "anonymous"
+          ? "anonymous"
+          : row.connection_id
+            ? "connected"
+            : "disconnected",
+      connectionId: row.connection_id,
+      connectionLabel: row.connection_label,
+    },
+    visibility: row.visibility,
     owner: row.owner,
     name: row.name,
     webUrl: `https://github.com/${row.owner}/${row.name}`,
@@ -460,9 +493,21 @@ export function createRepositoryStore(pool: pg.Pool) {
     nameKey: string;
     canonicalUrl: string;
     maxAttempts: number;
+    /** ING-002: a private import through this GitHub connection. */
+    connectionId?: string;
+    /**
+     * Review R-05: the token version whose access to the repository was just verified. The
+     * binding is stored only if the connection still has it, as rebinding does.
+     */
+    expectedTokenVersion?: number;
   }): Promise<
     | { ok: true; repositoryId: string; importId: string }
     | { ok: false; reason: "project_not_found" }
+    | {
+        ok: false;
+        reason:
+          "connection_not_found" | "connection_unusable" | "connection_changed";
+      }
     | {
         ok: false;
         reason: "duplicate";
@@ -473,10 +518,41 @@ export function createRepositoryStore(pool: pg.Pool) {
     try {
       return await transaction(async (client) => {
         const repositoryId = randomUUID();
+        if (input.connectionId) {
+          // Serialises with rotation and disconnect (see github-connections.ts).
+          const connection = await client.query(
+            `SELECT status, expires_at, token_version FROM app.github_connections
+             WHERE id = $1 FOR SHARE`,
+            [input.connectionId],
+          );
+          if (connection.rowCount !== 1)
+            return {
+              ok: false as const,
+              reason: "connection_not_found" as const,
+            };
+          const row = connection.rows[0];
+          if (
+            row.status !== "active" ||
+            (row.expires_at !== null && row.expires_at <= new Date())
+          )
+            return {
+              ok: false as const,
+              reason: "connection_unusable" as const,
+            };
+          if (
+            input.expectedTokenVersion !== undefined &&
+            row.token_version !== input.expectedTokenVersion
+          )
+            return {
+              ok: false as const,
+              reason: "connection_changed" as const,
+            };
+        }
         const inserted = await client.query(
           `INSERT INTO app.repositories
-             (id, project_id, provider, owner, name, owner_key, name_key, canonical_url, storage_id)
-           VALUES ($1, $2, 'github', $3, $4, $5, $6, $7, $8)
+             (id, project_id, provider, owner, name, owner_key, name_key, canonical_url,
+              storage_id, access_mode, connection_id, visibility)
+           VALUES ($1, $2, 'github', $3, $4, $5, $6, $7, $8, $9, $10, $11)
            ON CONFLICT ON CONSTRAINT repositories_unique_remote DO NOTHING
            RETURNING id`,
           [
@@ -488,6 +564,9 @@ export function createRepositoryStore(pool: pg.Pool) {
             input.nameKey,
             input.canonicalUrl,
             randomUUID(),
+            input.connectionId ? "connection" : "anonymous",
+            input.connectionId ?? null,
+            input.connectionId ? "private" : null,
           ],
         );
         if (inserted.rowCount !== 1) {
@@ -524,19 +603,60 @@ export function createRepositoryStore(pool: pg.Pool) {
     maxAttempts: number,
   ): Promise<
     | { ok: true; importId: string }
-    | { ok: false; reason: "not_found" | "deleting" }
+    | {
+        ok: false;
+        reason:
+          | "not_found"
+          | "deleting"
+          | "connection_missing"
+          | "credential_invalid"
+          | "credential_expired";
+      }
     | { ok: false; reason: "active_exists"; importId: string }
   > {
     try {
       return await transaction(async (client) => {
         const repository = await client.query(
-          "SELECT lifecycle FROM app.repositories WHERE id = $1 FOR UPDATE",
+          `SELECT lifecycle, access_mode, connection_id FROM app.repositories
+           WHERE id = $1 FOR UPDATE`,
           [repositoryId],
         );
         if (repository.rowCount !== 1)
           return { ok: false as const, reason: "not_found" as const };
         if (repository.rows[0].lifecycle !== "active")
           return { ok: false as const, reason: "deleting" as const };
+        if (repository.rows[0].access_mode === "connection") {
+          // ING-002: a disconnected private repository is never re-imported anonymously,
+          // and the connection is held FOR SHARE until the import row exists, so a
+          // rotation or disconnect cannot interleave (repository row first, then connection).
+          const connectionId = repository.rows[0].connection_id as
+            string | null;
+          if (!connectionId)
+            return {
+              ok: false as const,
+              reason: "connection_missing" as const,
+            };
+          const connection = await client.query(
+            `SELECT status, expires_at FROM app.github_connections WHERE id = $1 FOR SHARE`,
+            [connectionId],
+          );
+          if (connection.rowCount !== 1)
+            return {
+              ok: false as const,
+              reason: "connection_missing" as const,
+            };
+          if (connection.rows[0].status !== "active")
+            return {
+              ok: false as const,
+              reason: "credential_invalid" as const,
+            };
+          const expiresAt = connection.rows[0].expires_at as Date | null;
+          if (expiresAt !== null && expiresAt <= new Date())
+            return {
+              ok: false as const,
+              reason: "credential_expired" as const,
+            };
+        }
         const importId = randomUUID();
         await client.query(
           `INSERT INTO app.repository_imports (id, repository_id, status, max_attempts)
@@ -746,7 +866,8 @@ export function createRepositoryStore(pool: pg.Pool) {
        WHERE i.id = $1 AND i.status = 'queued' AND r.id = i.repository_id
          AND r.lifecycle = 'active'
        RETURNING i.id, i.repository_id, i.attempt, i.max_attempts, r.owner, r.name,
-         r.canonical_url, r.storage_id, r.current_snapshot_id`,
+         r.canonical_url, r.storage_id, r.current_snapshot_id, r.access_mode,
+         r.connection_id`,
       [importId, workerId],
     );
     const row = result.rows[0];
@@ -774,6 +895,10 @@ export function createRepositoryStore(pool: pg.Pool) {
         name: row.name,
         canonicalUrl: row.canonical_url,
         storageId: row.storage_id,
+        access:
+          row.access_mode === "connection"
+            ? { mode: "connection", connectionId: row.connection_id }
+            : { mode: "anonymous" },
         currentSnapshot,
       },
     };
@@ -819,11 +944,13 @@ export function createRepositoryStore(pool: pg.Pool) {
       description?: string | null;
       archived?: boolean | null;
       remoteSizeKb?: number | null;
+      visibility?: "public" | "private" | null;
     },
     fence: { importId: string; workerId: string },
   ): Promise<boolean> {
     const result = await pool.query(
       `UPDATE app.repositories SET
+         visibility = COALESCE($11, visibility),
          default_branch = COALESCE($2, default_branch),
          description = CASE WHEN $3::boolean THEN $4 ELSE description END,
          archived = CASE WHEN $5::boolean THEN $6 ELSE archived END,
@@ -844,6 +971,7 @@ export function createRepositoryStore(pool: pg.Pool) {
         metadata.remoteSizeKb ?? null,
         fence.importId,
         fence.workerId,
+        metadata.visibility ?? null,
       ],
     );
     // Review B-6: false when this worker no longer owns a running import of the repository.
@@ -1390,7 +1518,78 @@ export function createRepositoryStore(pool: pg.Pool) {
     return new Set(result.rows.map((row) => row.id as string));
   }
 
+  /** ING-002: what the API needs to verify access before rebinding a repository. */
+  async function getRebindTarget(repositoryId: string): Promise<{
+    owner: string;
+    name: string;
+    accessMode: "anonymous" | "connection";
+    connectionId: string | null;
+  } | null> {
+    const result = await pool.query(
+      `SELECT owner, name, access_mode, connection_id FROM app.repositories
+       WHERE id = $1 AND lifecycle = 'active'`,
+      [repositoryId],
+    );
+    const row = result.rows[0];
+    return row
+      ? {
+          owner: row.owner,
+          name: row.name,
+          accessMode: row.access_mode,
+          connectionId: row.connection_id,
+        }
+      : null;
+  }
+
+  /**
+   * ING-002 Q4: binds a private repository to a connection after the caller verified that
+   * the connection's token (at `tokenVersion`) can read it. Refused for anonymous
+   * repositories, while an import is active, or when the token changed since the check.
+   */
+  async function rebindRepository(input: {
+    repositoryId: string;
+    connectionId: string;
+    tokenVersion: number;
+  }): Promise<
+    | "rebound"
+    | "not_found"
+    | "not_private"
+    | "import_active"
+    | "connection_not_found"
+    | "connection_changed"
+  > {
+    return transaction(async (client) => {
+      const repository = await client.query(
+        `SELECT access_mode FROM app.repositories
+         WHERE id = $1 AND lifecycle = 'active' FOR UPDATE`,
+        [input.repositoryId],
+      );
+      if (repository.rowCount !== 1) return "not_found";
+      if (repository.rows[0].access_mode !== "connection") return "not_private";
+      const active = await client.query(
+        `SELECT 1 FROM app.repository_imports WHERE repository_id = $1
+           AND status IN ('queued', 'running', 'cancel_requested')`,
+        [input.repositoryId],
+      );
+      if (active.rowCount !== 0) return "import_active";
+      const connection = await client.query(
+        "SELECT token_version FROM app.github_connections WHERE id = $1 FOR SHARE",
+        [input.connectionId],
+      );
+      if (connection.rowCount !== 1) return "connection_not_found";
+      if (connection.rows[0].token_version !== input.tokenVersion)
+        return "connection_changed";
+      await client.query(
+        `UPDATE app.repositories SET connection_id = $2, updated_at = now() WHERE id = $1`,
+        [input.repositoryId, input.connectionId],
+      );
+      return "rebound";
+    });
+  }
+
   return {
+    getRebindTarget,
+    rebindRepository,
     listProjects,
     createProject,
     deleteProject,
