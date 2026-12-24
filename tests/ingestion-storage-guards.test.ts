@@ -17,6 +17,7 @@ import {
   createLocalStorage,
   type LocalStorage,
 } from "../packages/storage/src/index.ts";
+import { sealReadOnly } from "../packages/ingestion/src/fs-utils.ts";
 import {
   OWNERSHIP_MARKER_NAME,
   verifyStorageOwnership,
@@ -199,6 +200,37 @@ describe("storage ownership (F-03, review A-1)", () => {
     expect(results.filter((result) => result.state === "unverified")).toEqual([
       { state: "unverified", reason: "marker_mismatch" },
     ]);
+  });
+});
+
+describe("read-only snapshots (plan 5.7)", () => {
+  it("seals a snapshot (directories 0500, files 0400) and still removes it, never following links", async () => {
+    const snapshot = await storage.ensureDirectory("repositories/s1/snap.git");
+    await mkdir(join(snapshot, "objects", "ab"), { recursive: true });
+    await writeFile(join(snapshot, "HEAD"), "ref: refs/heads/main\n");
+    await writeFile(join(snapshot, "objects", "ab", "cdef"), "blob");
+    // A link to a directory outside the tree must keep its target's mode.
+    const outside = await mkdtemp(join(tmpdir(), "ei-outside-"));
+    const { chmod } = await import("node:fs/promises");
+    await chmod(outside, 0o555);
+    await symlink(outside, join(snapshot, "link"));
+    try {
+      await sealReadOnly(snapshot);
+      const mode = async (path: string) => (await stat(path)).mode & 0o777;
+      expect(await mode(snapshot)).toBe(0o500);
+      expect(await mode(join(snapshot, "objects", "ab"))).toBe(0o500);
+      expect(await mode(join(snapshot, "HEAD"))).toBe(0o400);
+      expect(await mode(join(snapshot, "objects", "ab", "cdef"))).toBe(0o400);
+      await expect(
+        writeFile(join(snapshot, "objects", "ab", "new"), "x"),
+      ).rejects.toMatchObject({ code: "EACCES" });
+      await storage.removeDirectoryTree("repositories/s1/snap.git");
+      await expect(stat(snapshot)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await mode(outside)).toBe(0o555);
+    } finally {
+      await chmod(outside, 0o700);
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });
 

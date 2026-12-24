@@ -58,6 +58,28 @@ export async function restrictToOwner(root: string): Promise<void> {
   }
 }
 
+/**
+ * Plan 5.7: a published snapshot is read-only: directories 0500, files 0400. Links are
+ * never followed (and a snapshot store holds none). Storage deletion restores owner write
+ * permission on directories before removing a tree (packages/storage removeDirectoryTree).
+ */
+export async function sealReadOnly(root: string): Promise<void> {
+  const directories: string[] = [];
+  const pending = [root];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    directories.push(current);
+    const directory = await opendir(current);
+    for await (const entry of directory) {
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) pending.push(path);
+      else if (entry.isFile()) await chmod(path, 0o400);
+    }
+  }
+  // Deepest first, so every directory is still writable while its children change.
+  for (const directory of directories.reverse()) await chmod(directory, 0o500);
+}
+
 export async function freeBytes(path: string): Promise<number> {
   const stats = await statfs(path);
   return Number(stats.bavail) * Number(stats.bsize);

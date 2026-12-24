@@ -48,6 +48,7 @@ import {
   startFakeGitHubApi,
   type FakeGitHubApi,
 } from "./helpers/fake-github-api.ts";
+import { removeTree } from "./helpers/remove-tree.ts";
 
 /**
  * ING-002 real-stack pipeline on the isolated integration harness: the production
@@ -313,7 +314,7 @@ afterAll(async () => {
     await rm(fixture.root, { recursive: true, force: true });
   if (gitRoot) await rm(gitRoot, { recursive: true, force: true });
   if (keysRoot) await rm(keysRoot, { recursive: true, force: true });
-  if (DATA_ROOT) await rm(DATA_ROOT, { recursive: true, force: true });
+  if (DATA_ROOT) await removeTree(DATA_ROOT);
   if (process.env.ING_MEASUREMENTS_FILE)
     await import("node:fs").then(({ writeFileSync }) =>
       writeFileSync(

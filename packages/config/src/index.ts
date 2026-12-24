@@ -189,6 +189,49 @@ export const importEnvSchema = z.object({
         "IMPORT_HTTPS_PROXY must be an http(s) URL without a path, query or fragment",
     }),
   IMPORT_GITHUB_METADATA: booleanFlag.default(true),
+  // ING-003 (owner decision Q7): archive and local-folder limits.
+  IMPORT_MAX_UPLOAD_BYTES: positiveInteger
+    .max(8 * 1024 ** 3)
+    .default(1024 ** 3),
+  IMPORT_MAX_EXPANDED_BYTES: positiveInteger
+    .max(32 * 1024 ** 3)
+    .default(4 * 1024 ** 3),
+  IMPORT_MAX_STORAGE_BYTES: positiveInteger.default(50 * 1024 ** 3),
+  IMPORT_MAX_ARCHIVE_RATIO: positiveInteger.min(10).max(10_000).default(200),
+  IMPORT_UPLOAD_TTL_MS: positiveInteger
+    .min(60_000)
+    .max(7 * 24 * 3_600_000)
+    .default(24 * 3_600_000),
+  IMPORT_INSPECT_TIMEOUT_MS: positiveInteger
+    .min(10_000)
+    .max(3_600_000)
+    .default(120_000),
+  /** ING-003 (T3-03): an upload that sends nothing for this long is stopped. */
+  IMPORT_UPLOAD_IDLE_TIMEOUT_MS: positiveInteger
+    .min(5_000)
+    .max(600_000)
+    .default(60_000),
+  /** ING-003 (T3-03): the longest one upload may take, however steadily it sends. */
+  IMPORT_UPLOAD_TOTAL_TIMEOUT_MS: positiveInteger
+    .min(60_000)
+    .max(6 * 3_600_000)
+    .default(30 * 60_000),
+  /**
+   * ING-003 (Q3): absolute folders under which local projects may be selected, separated
+   * by ":" or new lines. Empty (the default) disables local import entirely.
+   */
+  IMPORT_LOCAL_ROOTS: z
+    .string()
+    .default("")
+    .refine(
+      (value) =>
+        value
+          .split(/[:\n]/u)
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .every((item) => item.startsWith("/") && !item.includes("\0")),
+      { message: "IMPORT_LOCAL_ROOTS entries must be absolute paths" },
+    ),
 });
 
 export type ImportEnv = z.infer<typeof importEnvSchema>;

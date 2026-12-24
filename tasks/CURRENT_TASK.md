@@ -1,4 +1,83 @@
-# Current task — none (DEV-001 complete; Phase 06 awaits approval)
+# Current task — ING-003 ZIP and local project import (publication in progress)
+
+**ING-003 (Phase 06) ZIP and local project import: publication approved; final checks done, publication in progress (24 December 2026).**
+
+| | |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
+| Remediation report | [`ING-003-remediation.md`](../docs/reports/ING-003-remediation.md), section 10 (changes, focused review, results, matrix) |
+| Review report | [`ING-003-review.md`](../docs/reports/ING-003-review.md), section 9 (status of each finding) |
+
+- **Fixed:** the five blockers (ZIP-1, ZIP-2, LOC-1, API-1, UI-1) and every other finding the owner approved, plus eight gaps found by the focused review of the corrections.
+- **Final review:** the eight later fixes were reviewed independently, with no blocker, and the worker's shutdown branch has a direct test (section 10.7).
+- **Results:** unit 799, UI 102, formal 9, Playwright 21, integration harness 131/131, real-stack E2E with a 1 GiB upload, Linux arm64 unit suites 794; scans show known items only.
+- **Accepted limitations:** Next.js upload memory (about 108 MiB) and no quota pre-check for private GitHub imports. Linux is verified by unit suites only. Open items are in [BACKLOG.md](./BACKLOG.md) (ING3-*).
+- **Next:** publish by `docs/technical/GIT_WORKFLOW.md`. Applying the migration to the development database and Phase 07 (IDX-001) need separate approval.
+- **Still outstanding from ING-002:** run `pnpm db:migrate:deploy`, unlock once, delete `~/.revfolio-live/token` and revoke the live-check token.
+
+### Previous checkpoint (ING-003 formal review)
+
+**ING-003: formal code review complete (24 December 2026); NOT ready for publication.**
+
+| | |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
+| Committed | Nothing |
+| Review report | [ING-003-review.md](../docs/reports/ING-003-review.md) |
+
+- **Blockers:** ZIP-1 (High), ZIP-2, LOC-1, API-1 and UI-1; also fix DB-1, ZIP-3 and LOC-3 in the same pass (section 7 of the report).
+- **Next:** owner approval for remediation of the review findings, and owner decisions on the Medium findings and limitations.
+- **Do not** commit, push, merge, apply the migration to the development database, or begin Phase 07.
+
+### Previous checkpoint (ING-003 remediation)
+
+**ING-003: testing findings remediated and retested (22 December 2026); awaiting formal code review approval.**
+
+| | |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
+| Committed | Nothing |
+| Remediation report | [ING-003-remediation.md](../docs/reports/ING-003-remediation.md) (changes in section 2, results in section 6, acceptance matrix in section 9) |
+
+- **Status:** T3-01 to T3-14, the case-fold collisions, read-only snapshots and `mysql2` 3.25.0 are remediated, with regression tests. Every criterion that testing marked unmet now passes; the limitations are in the report's section 8.
+- **Next:** owner approval for formal code review.
+- **Do not** commit, push, merge, apply the migration to the development database, or begin Phase 07.
+
+### Previous checkpoint (ING-003 formal testing)
+
+**ING-003: formal testing complete (22 December 2026); not ready for review sign-off.**
+
+| | |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
+| Committed | Nothing |
+| Testing report | [ING-003-testing.md](../docs/reports/ING-003-testing.md) (acceptance matrix in section 2, findings in section 10, blockers in section 13) |
+
+- **Unmet:** Z02, Z03, Z05, C02 (intermittent), C03, C05 and R01. One High finding (T3-01, orphaned upload archives) and four Medium findings (T3-02 to T3-05).
+- **Next:** owner approval for formal code review; decisions or fixes for the findings.
+- **Do not** commit, push, merge, apply the migration to the development database, or begin Phase 07.
+
+### Previous checkpoint (ING-003 implementation)
+
+**ING-003: implementation complete (21 December 2026); awaiting formal-testing approval.**
+
+| | |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
+| Committed | Nothing |
+| Plan | [ING-003-plan.md](../docs/reports/ING-003-plan.md), approved with Q1–Q15 and six security corrections (section 14) |
+| Report | [ING-003-implementation.md](../docs/reports/ING-003-implementation.md) |
+| Decision | [ADR 0009](../docs/decisions/0009-zip-and-local-import.md) |
+
+- **Next:** owner approval for formal testing (integration on isolated databases, full unit, UI, Playwright, build, audit).
+- **Do not** commit, push, merge, apply the migration to the development database, or begin Phase 07.
+- **Owner actions (ING-002):** run `pnpm db:migrate:deploy`, unlock once, delete the live-check token file and revoke the token.
+
+### Previous checkpoint (ING-003 plan)
+
+**ING-003: research and plan complete (20 December 2026).** Approved on 21 December 2026 with owner decisions Q1–Q15.
+
+### Previous checkpoint (DEV-001 complete)
 
 **DEV-001 complete and published (20 December 2026).** PR [#11](https://github.com/Vruxak21/engineering-intelligence/pull/11), implementation `57cce9d16bdab452db91adef5077a937383ee84d`, merge `89e4fb081022b519c4bd988ffc26b087c10bd653` (tree identical). Separate from ING-002 and Phase 06. See [DEV-001-orchestrator.md](../docs/reports/DEV-001-orchestrator.md).
 

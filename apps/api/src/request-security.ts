@@ -54,6 +54,28 @@ const EMPTY_OBJECT_SCHEMA = {
   properties: {},
 } as const;
 
+/**
+ * ING-003 (Q11): the one route that accepts a non-JSON body. It is marked in its route
+ * config, takes only these media types, and streams the body itself under its own limits.
+ */
+declare module "fastify" {
+  interface FastifyContextConfig {
+    /** ING-003: the route streams a ZIP body instead of accepting JSON. */
+    rawUpload?: boolean;
+  }
+}
+
+export const RAW_UPLOAD_TYPES = new Set([
+  "application/zip",
+  "application/x-zip-compressed",
+]);
+
+function isRawUploadRoute(request: FastifyRequest) {
+  const config = request.routeOptions?.config as
+    { rawUpload?: boolean } | undefined;
+  return config?.rawUpload === true;
+}
+
 function hasRequestBody(request: FastifyRequest) {
   const length = request.headers["content-length"];
   if (request.headers["transfer-encoding"] !== undefined) return true;
@@ -66,7 +88,9 @@ export function registerRequestSecurity(app: FastifyInstance) {
     if (schema.querystring === undefined)
       schema.querystring = EMPTY_OBJECT_SCHEMA;
     const methods = Array.isArray(route.method) ? route.method : [route.method];
-    if (methods.includes("POST") && schema.body === undefined)
+    const rawUpload =
+      (route.config as { rawUpload?: boolean } | undefined)?.rawUpload === true;
+    if (methods.includes("POST") && schema.body === undefined && !rawUpload)
       schema.body = EMPTY_OBJECT_SCHEMA;
     route.schema = schema;
   });
@@ -95,6 +119,20 @@ export function registerRequestSecurity(app: FastifyInstance) {
           "cross_origin_forbidden",
           "Browser requests must go through the web application.",
         );
+      if (isRawUploadRoute(request)) {
+        const type = request.headers["content-type"]
+          ?.split(";")[0]
+          ?.trim()
+          .toLowerCase();
+        if (request.method !== "POST" || !type || !RAW_UPLOAD_TYPES.has(type))
+          return sendApiError(
+            reply,
+            415,
+            "unsupported_media_type",
+            "Uploads must be ZIP archives (application/zip).",
+          );
+        return;
+      }
       if (
         (request.method === "POST" ||
           request.method === "PUT" ||

@@ -28,6 +28,7 @@ import {
   type GitFixture,
 } from "./helpers/git-fixture.ts";
 import { createFakeImportStore } from "./helpers/fake-import-store.ts";
+import { removeTree } from "./helpers/remove-tree.ts";
 
 const GIT = findGitBinary();
 const NON_UTF8 = Buffer.from([0x62, 0x61, 0x64, 0xff, 0xfe, 0x2e, 0x74, 0x73]); // "bad\xff\xfe.ts"
@@ -172,7 +173,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(fixture.root, { recursive: true, force: true });
-  await rm(dataRoot, { recursive: true, force: true });
+  await removeTree(dataRoot);
 });
 
 describe("repository import job (local fixtures, real Git)", () => {
@@ -278,7 +279,7 @@ describe("repository import job (local fixtures, real Git)", () => {
     }
     // Excluded secrets are not in snapshot_files as included content but ARE present in the
     // bare clone's object store; this is the documented residual exposure.
-    const envSha = byPath.get(".env")!.objectSha;
+    const envSha = byPath.get(".env")!.objectSha!;
     expect(() =>
       execFileSync(GIT, [`--git-dir=${directory}`, "cat-file", "-e", envSha], {
         env: {
@@ -605,6 +606,95 @@ describe("repository import job (local fixtures, real Git)", () => {
     expect(fake.state.import.consumedRequeues).toBe(0);
     expect(fake.state.import.attempt).toBe(0);
     expect(await temporaryEntries()).toEqual([]);
+  });
+
+  it("gives an interrupted import back before a slow clean-up (review DB-3)", async () => {
+    fixture.commit(standardEntries());
+    const fake = createFakeImportStore();
+    const shutdown = new AbortController();
+    const events: string[] = [];
+    fake.state.onProgress = (phase) => {
+      if (phase === "cloning") shutdown.abort();
+    };
+    let finishCleanup = () => undefined as void;
+    const cleanupHeld = new Promise<void>((done) => (finishCleanup = done));
+    let handedOver = () => undefined as void;
+    const handover = new Promise<void>((done) => (handedOver = done));
+    const deps = holdCloneUntilAborted(
+      dependencies(fake.store, {
+        shutdownSignal: shutdown.signal,
+        onInterrupted: async (importId) => {
+          expect(importId).toBe(fake.importId);
+          events.push("handed over");
+          handedOver();
+        },
+      }),
+    );
+    const running = runRepositoryImport(
+      {
+        ...deps,
+        storage: new Proxy(deps.storage, {
+          get(target, key) {
+            if (key === "removeDirectoryTree")
+              return async (relative: string) => {
+                events.push("cleaning");
+                await cleanupHeld;
+                return target.removeDirectoryTree(relative);
+              };
+            const value = Reflect.get(target, key) as unknown;
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }),
+      },
+      fake.importId,
+    );
+    await handover;
+    // The clean-up has not finished, yet the next worker can already claim the import, with
+    // the attempt given back. A worker killed now loses nothing.
+    expect(fake.state.import).toMatchObject({
+      status: "queued",
+      attempt: 0,
+      freeRequeues: 1,
+      consumedRequeues: 0,
+    });
+    const next = await fake.store.claimImport(fake.importId, "next-worker");
+    expect(next?.attempt).toBe(1);
+    finishCleanup();
+    expect(await running).toEqual({ outcome: "interrupted" });
+    expect(events[0]).toBe("handed over");
+    // The old attempt's unwinding did not disturb the new owner.
+    expect(fake.state.import).toMatchObject({
+      status: "running",
+      workerId: "next-worker",
+    });
+    expect(await temporaryEntries()).toEqual([]);
+  });
+
+  it("requeues after the clean-up when the database refused the first try (review DB-3)", async () => {
+    fixture.commit(standardEntries());
+    const fake = createFakeImportStore();
+    const shutdown = new AbortController();
+    fake.state.onProgress = (phase) => {
+      if (phase === "cloning") shutdown.abort();
+    };
+    let tries = 0;
+    const store: typeof fake.store = {
+      ...fake.store,
+      requeueImport: async (...args) => {
+        tries += 1;
+        if (tries === 1) throw new Error("connection lost");
+        return fake.store.requeueImport(...args);
+      },
+    };
+    const result = await runRepositoryImport(
+      holdCloneUntilAborted(
+        dependencies(store, { shutdownSignal: shutdown.signal }),
+      ),
+      fake.importId,
+    );
+    expect(result).toEqual({ outcome: "interrupted" });
+    expect(tries).toBe(2);
+    expect(fake.state.import).toMatchObject({ status: "queued", attempt: 0 });
   });
 
   it("finishes as cancelled when cancellation races a shutdown requeue", async () => {

@@ -5,6 +5,10 @@ import {
   type RepositoryRouteOptions,
 } from "./repository-routes.ts";
 import { registerLocalAuth, type LocalAuth } from "./local-auth.ts";
+import {
+  registerSourceRoutes,
+  type SourceRouteOptions,
+} from "./source-routes.ts";
 import { registerCredentialGuard } from "./credential-guard.ts";
 import {
   registerGitHubRoutes,
@@ -35,6 +39,8 @@ export function createApp(
      */
     auth?: LocalAuth;
     github?: GitHubRouteOptions;
+    /** ING-003: archive uploads, local folders and imports from them. */
+    sources?: SourceRouteOptions;
   } = {},
 ) {
   const app = Fastify({
@@ -47,6 +53,7 @@ export function createApp(
   registerCredentialGuard(app);
   if (options.repositories) registerRepositoryRoutes(app, options.repositories);
   if (options.github) registerGitHubRoutes(app, options.github);
+  if (options.sources) registerSourceRoutes(app, options.sources);
   app.addSchema({
     $id: "liveness",
     type: "object",

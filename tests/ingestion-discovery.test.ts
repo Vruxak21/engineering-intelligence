@@ -7,6 +7,9 @@ import { describe, expect, it } from "vitest";
 import {
   classifyByContent,
   classifyByMetadata,
+  classifySourceEntry,
+  RULES_VERSION,
+  truncateText,
   decodeTreePath,
   finalizeFile,
   languageForPath,
@@ -263,6 +266,113 @@ describe("exclusion rules", () => {
       language: null,
     });
     expect(excluded.pathSha256).toHaveLength(32);
+  });
+});
+
+/**
+ * Review ZIP-2: what RULES_VERSION 1 means for GitHub (`git`) and source imports. The `git`
+ * column is what `main` returned before ING-003, so an existing snapshot stays valid. A
+ * change to any row changes published snapshots: raise RULES_VERSION with it.
+ */
+describe("classification table for RULES_VERSION 1 (review ZIP-2)", () => {
+  const rows: Array<[path: string, git: string | null, source: string | null]> =
+    [
+      ["src/index.ts", null, null],
+      ["caf\u00e9/r\u00e9sum\u00e9.md", null, null],
+      ["docs/\u2764\ufe0f.md", null, null], // emoji with a variation selector
+      ["docs/\u{1f469}\u200d\u{1f4bb}.md", null, null], // zero-width joiner sequence
+      ["docs/\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.md", null, null], // Persian ZWNJ
+      ["docs/co\u00adoperate.md", null, null], // soft hyphen
+      ["docs/\u202egnp.ts", null, null], // right-to-left override: shown escaped, not hidden
+      ["docs/\u0085next.md", null, null], // C1 control
+      ["\ufeff.env", "sensitive", "sensitive"], // a leading BOM cannot hide a secret
+      ["\u{1f469}\u200d\u{1f4bb}/.env", "sensitive", "sensitive"],
+      [
+        "\u2764\ufe0f/node_modules/a.js",
+        "vendored_or_generated",
+        "vendored_or_generated",
+      ],
+      ["\u2764\ufe0f.png", "binary_extension", "binary_extension"],
+      [
+        "\u2764\ufe0f/yarn.lock",
+        "lockfile_or_minified",
+        "lockfile_or_minified",
+      ],
+      ["a\\b.ts", "invalid_path", "invalid_path"],
+      ["a\u0001b.ts", "invalid_path", "invalid_path"],
+      ["a\u007fb.ts", "invalid_path", "invalid_path"],
+      ["a/../b.ts", "invalid_path", "invalid_path"],
+      ["sub/.git/config", "invalid_path", "vcs_metadata"],
+      ["sub/.g\u200cit/config", null, "vcs_metadata"],
+      ["sub/git~1/config", null, "vcs_metadata"],
+      ["d/".repeat(64) + "f.ts", null, "invalid_path"],
+      ["d/".repeat(63) + "f.ts", null, null],
+    ];
+
+  it("belongs to the current rules version", () => {
+    expect(RULES_VERSION).toBe(1);
+  });
+
+  it.each(rows)("%j", (path, git, source) => {
+    expect(classifyByMetadata(entry(path), 1 << 20).reason).toBe(git);
+    expect(
+      classifySourceEntry(
+        { pathBytes: Buffer.from(path), kind: "file", sizeBytes: 10 },
+        1 << 20,
+      ).reason,
+    ).toBe(source);
+  });
+
+  it("matches user patterns against the real name and still shows it escaped", () => {
+    const path = "docs/\u2764\ufe0f.md";
+    const seen: string[] = [];
+    const matcher = {
+      matches: (value: string) => {
+        seen.push(value);
+        return true;
+      },
+    } as unknown as Parameters<typeof classifyByMetadata>[2];
+    const classified = classifyByMetadata(entry(path), 1 << 20, matcher);
+    expect(classified.reason).toBe("user_excluded");
+    expect(seen).toEqual([path]);
+    expect(classified.decoded.text).toBe("docs/\u2764\\u{fe0f}.md");
+    expect(classified.language).toBe("markdown");
+  });
+
+  it("keeps a leading byte-order mark visible, so two names never look alike", () => {
+    expect(decodeTreePath(Buffer.from("\ufeffa.ts")).text).toBe(
+      "\\u{feff}a.ts",
+    );
+    expect(decodeTreePath(Buffer.from("a.ts")).text).toBe("a.ts");
+  });
+});
+
+const LONE_SURROGATE = /\p{Surrogate}/u;
+describe("Unicode-safe truncation (review ZIP-3)", () => {
+  it("never splits a surrogate pair at any cut", () => {
+    const text = "a\u{1f600}b\u{1f680}".repeat(3);
+    for (let length = 1; length <= text.length + 1; length += 1) {
+      const cut = truncateText(text, length);
+      expect(cut, String(length)).not.toMatch(LONE_SURROGATE);
+      expect(cut.length).toBeGreaterThanOrEqual(
+        Math.min(length, text.length) - 1,
+      );
+      expect(cut.length).toBeLessThanOrEqual(length);
+      expect(text.startsWith(cut)).toBe(true);
+    }
+  });
+
+  it("stores a well-formed display path at the length limit", () => {
+    for (const lead of [0, 1]) {
+      const path = "x".repeat(lead) + "\u{1f600}".repeat(900);
+      const classified = classifyByMetadata(entry(path), 1 << 20);
+      const file = finalizeFile(entry(path), classified.decoded, null);
+      expect(file.displayPath).not.toMatch(LONE_SURROGATE);
+      expect(file.displayPath.length).toBeLessThanOrEqual(
+        MAX_DISPLAY_PATH_LENGTH,
+      );
+      expect(file.displayPath.endsWith("\u2026")).toBe(true);
+    }
   });
 });
 

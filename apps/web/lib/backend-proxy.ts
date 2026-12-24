@@ -215,6 +215,8 @@ export type ProxyOptions = {
   path: string;
   /** Query parameter names the backend route declares; any other name is rejected. */
   allowedQuery?: readonly string[];
+  /** ING-003: a longer bound for routes whose query carries a folder path. */
+  maxQueryValueLength?: number;
   env?: ApiEnv;
   fetchImpl?: typeof fetch;
 };
@@ -228,7 +230,11 @@ export async function handleProxyRequest(
   const guard = guardRequest(request, { mutation, jsonBody });
   if (!guard.ok) return guard.response;
 
-  const query = validateQuery(request, options.allowedQuery ?? []);
+  const query = validateQuery(
+    request,
+    options.allowedQuery ?? [],
+    options.maxQueryValueLength,
+  );
   if (!query.ok) return query.response;
   if (!jsonBody && hasBody(request))
     return proxyError(
@@ -389,6 +395,7 @@ function hasBody(request: Request) {
 export function validateQuery(
   request: Request,
   allowed: readonly string[],
+  maxValueLength = MAX_QUERY_VALUE_LENGTH,
 ): { ok: true; query: URLSearchParams } | { ok: false; response: Response } {
   const source = new URL(request.url).searchParams;
   const query = new URLSearchParams();
@@ -396,7 +403,7 @@ export function validateQuery(
     if (
       !allowed.includes(key) ||
       query.has(key) ||
-      value.length > MAX_QUERY_VALUE_LENGTH
+      value.length > maxValueLength
     )
       return {
         ok: false,

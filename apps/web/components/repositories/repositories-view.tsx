@@ -40,6 +40,12 @@ import {
   PrivateImportPanel,
 } from "@/components/github/private-import";
 import {
+  LocalImportPanel,
+  repositoryDisplayName,
+  SourceBadges,
+  ZipImportPanel,
+} from "@/components/repositories/source-import";
+import {
   formatFileCount,
   isImportActive,
   looksLikeGitHubRepositoryUrl,
@@ -343,7 +349,23 @@ function CreateProjectDialog({
   );
 }
 
-const SOURCES = ["public", "private"] as const;
+const SOURCES = ["public", "private", "zip", "local"] as const;
+type Source = (typeof SOURCES)[number];
+const SOURCE_LABELS: Record<Source, string> = {
+  public: "Public",
+  private: "Private",
+  zip: "ZIP",
+  local: "Local",
+};
+const SOURCE_DESCRIPTIONS: Record<Source, string> = {
+  public:
+    "Public GitHub repositories, imported without credentials. The default branch is cloned at depth 1.",
+  private:
+    "Private repositories, read through a GitHub connection from Settings. The default branch is cloned at depth 1.",
+  zip: "A ZIP archive from this computer. Its files become a source snapshot without Git history; nothing in it is extracted or run.",
+  local:
+    "A folder inside one of the folders you allowed. Import its latest Git commit, or its files as they are now.",
+};
 
 function ImportForm({
   projectId,
@@ -358,7 +380,7 @@ function ImportForm({
     repositoryId?: string;
   } | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
-  const [source, setSource] = React.useState<"public" | "private">("public");
+  const [source, setSource] = React.useState<Source>("public");
   const sourceGroupRef = React.useRef<HTMLDivElement>(null);
 
   // R-14: radio-group keyboard pattern (as ThemeRadioCards): one Tab stop on the
@@ -442,20 +464,26 @@ function ImportForm({
                     : "rounded px-2.5 py-1 text-[13px] text-muted-foreground hover:text-foreground"
                 }
               >
-                {value === "public" ? "Public" : "Private"}
+                {SOURCE_LABELS[value]}
               </button>
             ))}
           </div>
         </div>
-        <CardDescription>
-          {source === "public"
-            ? "Public GitHub repositories, imported without credentials. The default branch is cloned at depth 1."
-            : "Private repositories, read through a GitHub connection from Settings. The default branch is cloned at depth 1."}
-        </CardDescription>
+        <CardDescription>{SOURCE_DESCRIPTIONS[source]}</CardDescription>
       </CardHeader>
       <CardContent>
         {source === "private" ? (
           <PrivateImportPanel projectId={projectId} onImported={onImported} />
+        ) : source === "zip" ? (
+          <ZipImportPanel
+            projectId={projectId}
+            onImported={() => onImported()}
+          />
+        ) : source === "local" ? (
+          <LocalImportPanel
+            projectId={projectId}
+            onImported={() => onImported()}
+          />
         ) : (
           <form
             onSubmit={submit}
@@ -528,7 +556,7 @@ function RepositoryList({
       <EmptyState
         icon={<FolderGit2 className="h-5 w-5" aria-hidden="true" />}
         title="No repositories in this project"
-        description="Import a GitHub repository above. Its files appear here once the import finishes."
+        description="Import a GitHub repository, a ZIP archive or a local folder above. Its files appear here once the import finishes."
       />
     );
   return (
@@ -544,7 +572,7 @@ function RepositoryList({
                     href={`/repositories/${repository.id}`}
                     className="font-mono text-sm font-medium text-foreground hover:underline"
                   >
-                    {repository.owner}/{repository.name}
+                    {repositoryDisplayName(repository)}
                   </Link>
                   {repository.description ? (
                     <p className="truncate text-[13px] text-muted-foreground">
@@ -552,7 +580,8 @@ function RepositoryList({
                     </p>
                   ) : null}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <SourceBadges repository={repository} />
                   <AccessBadges repository={repository} />
                   {repository.currentSnapshot ? (
                     <span className="text-xs tabular-nums text-muted-foreground">

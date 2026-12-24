@@ -98,3 +98,46 @@ Migration `20261219120000_ing_002_private_github` is additive raw SQL in the `ap
 `POST /repositories/:id/imports` can also return `409 connection_missing`, `credential_invalid` or `credential_expired`.
 
 Repository summaries gain `access {state: anonymous|connected|disconnected, connectionId, connectionLabel}` and `visibility`.
+
+## Implemented: ZIP and local project import (ING-003)
+
+Migration `20261220120000_ing_003_local_sources` is additive raw SQL in the `app` schema ([ADR 0009](../decisions/0009-zip-and-local-import.md)). It has not been applied to the development database (that needs owner approval).
+
+| Table or column | Purpose and integrity |
+|---|---|
+| `repositories.provider` | `github`, `archive` or `local`. Shape CHECKs: GitHub rows keep `owner`, `canonical_url` and `web_url`. Archive rows have no owner or URLs and a case-folded unique `(project_id, name_key)`. Local rows have `local_path`, `local_path_key` (unique per project), `local_mode` (`git`/`files`) and `local_branch` (only in `git` mode). |
+| `repositories.exclusion_patterns` | At most 100 add-only patterns, applied from the next import. |
+| `import_sources` | `kind` (`archive`/`local`) and `status` (see ARCHITECTURE). Archives: `byte_size`, `sha256`, `original_name`. Local: `local_path`. Also `exclusion_patterns`, `preview` (JSONB, at most 64 KiB), `preview_digest`, `error_code`, worker lease fields and `expires_at`. Only one source may be `receiving` at a time (unique partial index). |
+| `snapshots` | `history` (`git`/`none`). `commit_sha` and `ref_name` are NULL when `history = 'none'`. Also `tree_sha`, `content_digest`, `source_sha256`, `exclusions_digest` and `stored_bytes`. |
+| `snapshot_files` | Adds the `tree` object type (mode `040000`, for pruned directories), a nullable `object_sha` (never-read entries) and `content_sha256`. New exclusion reasons: `user_excluded`, `vcs_metadata`, `special_file`, `encrypted`, `unsupported_compression`, `unreadable`, `outside_root`. |
+| `imports` | Phase `reading`. `source_id`, the `exclusion_patterns` and `preview_digest` captured at request time, and `preview_changed`. |
+
+**Routes (Fastify; all need a session; mirrored under `/api/…` by Next.js):**
+
+- **Uploads:**
+  - `POST /projects/:id/uploads` takes a raw `application/zip` body with `content-length` and a URL-encoded `x-revfolio-filename`, and returns `201 {sourceId}`.
+  - Errors: `411 length_required` (chunked or no `content-length`), `413 payload_too_large`, `507 storage_quota` (also when other storage took the quota while the upload was received), `507 disk_space`, `409 upload_busy`, `409 upload_expired`, `408 upload_timeout` (no data for `IMPORT_UPLOAD_IDLE_TIMEOUT_MS`, or longer than `IMPORT_UPLOAD_TOTAL_TIMEOUT_MS`), `415 unsupported_media_type`, `415 archive_invalid` (not a ZIP signature), `400 invalid_request` (incomplete), `400 credential_in_text_field` (the file name holds a GitHub token), `500 internal` (the partial file is removed and the slot freed).
+  - Clients that send `Expect: 100-continue` get `100 Continue` only after every check that needs no body; the web proxy does this.
+  - Every refusal is answered before the connection closes; a refused connection is not reused (`connection: close`).
+- **Sources:**
+  - `GET /sources/:id` returns `{source}` (status, preview, patterns, error; never the storage path). Preview warnings include `names_without_utf8_flag:N`, `git_metadata_not_imported`, `git_metadata_unusable` and `duplicate_of_repositories:N` (the same archive SHA-256 is the current snapshot of N other active repositories).
+  - `DELETE /sources/:id` abandons a source that is not in use (`409 source_in_use`). Its archive is deleted at once, and an inspection in progress is cancelled.
+  - `PUT /sources/:id/exclusions` (`{patterns}`) returns `202` and inspects again (`400 invalid_pattern`, `409 source_not_editable`: not a waiting source, or an archive that was rejected, because its file is already deleted).
+- **Local folders:**
+  - `GET /local/roots` returns `{enabled, supported, roots}`.
+  - `GET /local/browse?path=` returns `{path, root, parent, directories≤500, truncated, hasGit}`.
+  - `POST /projects/:id/local-sources` (`{path, exclusionPatterns?}`) returns `201 {sourceId}`, or `409 local_disabled`.
+- **Imports:**
+  - `POST /projects/:id/repositories/archive` (`{sourceId, name}`) and `POST /projects/:id/repositories/local` (`{sourceId, name, mode, branch?}`) return `202 {repositoryId, importId}`.
+  - Errors: `409 source_not_ready`, `409 source_mismatch`, `409 local_git_unsafe`, `400 invalid_name`, `400 invalid_branch`, `507 storage_quota` (the quota is already used up, not counting the archive being imported); a duplicate identity returns `409` with `repositoryId`.
+  - `POST /repositories/:id/imports` accepts `{sourceId}` (required for archive repositories: `409 source_required`). It also returns `507 storage_quota`, and `409 too_many_patterns` when the repository's and the source's patterns together exceed 100. `POST /projects/:id/repositories` (GitHub) returns `507 storage_quota` too.
+  - `PUT /repositories/:id/exclusions` (`{patterns}`) returns `{exclusionPatterns, appliesFrom: "next_import"}`. The next import uses these patterns together with a new source's own (their union becomes the repository's patterns).
+  - Whatever the API accepted, the worker enforces the quota for every source: an import that would exceed it fails with `storage_quota` and publishes nothing.
+
+**Import error codes added:**
+
+- `archive_invalid`, `archive_bomb` (also an entry inflating past its declared size), `archive_ambiguous` (also names differing only by letter case);
+- `source_changed` (transient: retried), `source_missing`, `source_unavailable`;
+- `upload_missing`, `storage_quota`, `local_git_unsafe`.
+
+Summaries: `RepositorySummary.provider` is a union; `owner` and `webUrl` are nullable; `local {path, mode, branch}` and `exclusionPatterns` are added. `SnapshotSummary` adds `history` and `treeSha`, with nullable `commitSha`/`refName`. `ImportSummary` adds `previewChanged`.

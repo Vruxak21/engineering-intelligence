@@ -3,6 +3,8 @@
  * API's JSON; every response is treated as untrusted and rendered as text only.
  */
 
+import { BROWSER_UPLOAD_TIMEOUT_MS } from "./upload-deadline";
+
 export type RepositoryDisplayStatus =
   "pending" | "importing" | "ready" | "failed" | "cancelled" | "deleting";
 
@@ -15,7 +17,13 @@ export type ImportStatus =
   | "cancelled";
 
 export type ImportPhase =
-  "queued" | "resolving" | "cloning" | "discovering" | "publishing" | "done";
+  | "queued"
+  | "resolving"
+  | "cloning"
+  | "reading"
+  | "discovering"
+  | "publishing"
+  | "done";
 
 export type Project = {
   id: string;
@@ -38,6 +46,8 @@ export type ImportSummary = {
   errorMessage: string | null;
   commitSha: string | null;
   unchanged: boolean;
+  /** ING-003: whether what was published differs from the preview it was requested with. */
+  previewChanged?: boolean | null;
   requestedAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -45,8 +55,11 @@ export type ImportSummary = {
 
 export type SnapshotSummary = {
   id: string;
-  commitSha: string;
-  refName: string;
+  /** "none": a source-only snapshot (ZIP or folder without Git), with no commit. */
+  history?: "git" | "none";
+  commitSha: string | null;
+  refName: string | null;
+  treeSha?: string | null;
   rulesVersion: number;
   fileCount: number;
   includedCount: number;
@@ -58,10 +71,14 @@ export type SnapshotSummary = {
 export type Repository = {
   id: string;
   projectId: string;
-  provider: "github";
-  owner: string;
+  provider: "github" | "archive" | "local";
+  owner: string | null;
   name: string;
-  webUrl: string;
+  /** GitHub only. */
+  webUrl: string | null;
+  /** ING-003: a local repository's folder. */
+  local?: { path: string; mode: "git" | "files"; branch: string | null } | null;
+  exclusionPatterns?: string[];
   defaultBranch: string | null;
   description: string | null;
   archived: boolean | null;
@@ -84,8 +101,8 @@ export type SnapshotFile = {
   ordinal: number;
   path: string;
   pathUtf8: boolean;
-  objectType: "blob" | "commit";
-  objectSha: string;
+  objectType: "blob" | "commit" | "tree";
+  objectSha: string | null;
   mode: string;
   sizeBytes: number | null;
   included: boolean;
@@ -254,13 +271,18 @@ export const repositoryClient = {
         method: "DELETE",
       },
     ),
-  reimport: (id: string) =>
+  reimport: (id: string, sourceId?: string) =>
     request<{ importId: string }>(
       `/api/repositories/${encodeURIComponent(id)}/imports`,
       {
         method: "POST",
-        body: {},
+        body: sourceId ? { sourceId } : {},
       },
+    ),
+  setExclusions: (id: string, patterns: string[]) =>
+    request<{ exclusionPatterns: string[] }>(
+      `/api/repositories/${encodeURIComponent(id)}/exclusions`,
+      { method: "PUT", body: { patterns } },
     ),
   listImports: (id: string, signal?: AbortSignal) =>
     request<{ imports: ImportSummary[] }>(
@@ -317,6 +339,7 @@ export const PHASE_LABELS: Record<ImportPhase, string> = {
   resolving: "Resolving default branch",
   cloning: "Cloning repository",
   discovering: "Discovering files",
+  reading: "Reading files",
   publishing: "Publishing snapshot",
   done: "Finished",
 };
@@ -332,6 +355,13 @@ export const EXCLUSION_LABELS: Record<string, string> = {
   too_large: "Too large",
   lfs_pointer: "Git LFS pointer",
   binary_content: "Binary content",
+  user_excluded: "Excluded by your patterns",
+  vcs_metadata: "Git metadata",
+  special_file: "Special or hard-linked file",
+  encrypted: "Encrypted entry",
+  unsupported_compression: "Unsupported compression",
+  unreadable: "Not readable",
+  outside_root: "Outside the folder or Revfolio data",
 };
 
 /** "1 file", "2 files", "1,205 files". */
@@ -522,4 +552,208 @@ export function safeNextPath(value: string | null) {
   if (!value || !value.startsWith("/") || value.startsWith("//")) return "/";
   if (value.includes("\\") || /[\u0000-\u001f]/.test(value)) return "/";
   return value.startsWith("/unlock") ? "/" : value;
+}
+
+// ------------------------------------------------------------------ ING-003
+
+export type SourcePreview = {
+  version: 1;
+  kind: "archive" | "local";
+  entries: number;
+  candidates: number;
+  candidateBytes: number;
+  excluded: number;
+  reasons: Record<string, number>;
+  examples: Array<{
+    path: string;
+    reason: string | null;
+    sizeBytes: number | null;
+  }>;
+  warnings: string[];
+  archiveBytes?: number;
+  declaredBytes?: number;
+  git?: {
+    present: boolean;
+    usable: boolean;
+    head: string | null;
+    branches: string[];
+  };
+};
+
+export type ImportSource = {
+  id: string;
+  projectId: string;
+  repositoryId: string | null;
+  kind: "archive" | "local";
+  status:
+    | "receiving"
+    | "received"
+    | "inspecting"
+    | "ready"
+    | "rejected"
+    | "consumed"
+    | "expired";
+  byteSize: number | null;
+  originalName: string | null;
+  localPath: string | null;
+  exclusionPatterns: string[];
+  preview:
+    | (SourcePreview & { rejected?: undefined })
+    | { rejected: true; code: string; message: string; detail?: string }
+    | null;
+  error: { code: string; message: string } | null;
+  createdAt: string;
+  expiresAt: string;
+};
+
+export const WARNING_LABELS: Record<string, string> = {
+  names_without_utf8_flag: "Some names were stored without the UTF-8 flag",
+  git_metadata_not_imported:
+    "The archive contains Git metadata, which is never imported",
+  git_metadata_unusable:
+    "This folder's Git metadata cannot be used safely: import files only",
+  duplicate_of_repositories:
+    "An identical archive is already the current snapshot of other repositories",
+};
+
+/** "names_without_utf8_flag:3" → "Some names were stored without the UTF-8 flag (3)". */
+export function warningLabel(warning: string) {
+  const [key, count] = warning.split(":");
+  const label = WARNING_LABELS[key ?? ""] ?? key ?? warning;
+  return count ? `${label} (${count})` : label;
+}
+
+/** Uploads a ZIP with progress (fetch cannot report upload progress). */
+export function uploadArchive(
+  projectId: string,
+  file: File,
+  onProgress: (sent: number, total: number) => void,
+): { promise: Promise<{ sourceId: string }>; cancel: () => void } {
+  const xhr = new XMLHttpRequest();
+  const promise = new Promise<{ sourceId: string }>((resolve, reject) => {
+    xhr.open("POST", `/api/projects/${encodeURIComponent(projectId)}/uploads`);
+    xhr.setRequestHeader("content-type", "application/zip");
+    xhr.setRequestHeader("accept", "application/json");
+    xhr.setRequestHeader("x-revfolio-filename", encodeURIComponent(file.name));
+    const binding = sessionBinding();
+    if (binding) xhr.setRequestHeader("x-revfolio-binding", binding);
+    xhr.responseType = "text";
+    // Review API-2: longer than any configured limit, so the API's 408 arrives first.
+    xhr.timeout = BROWSER_UPLOAD_TIMEOUT_MS;
+    xhr.ontimeout = () =>
+      reject(
+        new RepositoryRequestError(
+          408,
+          "upload_timeout",
+          "The upload took too long and was stopped.",
+          {},
+        ),
+      );
+    xhr.upload.onprogress = (event) =>
+      onProgress(event.loaded, event.total || file.size);
+    xhr.onerror = () =>
+      reject(new RepositoryRequestError(0, "network", GENERIC_ERROR, {}));
+    xhr.onabort = () =>
+      reject(new DOMException("Upload cancelled", "AbortError"));
+    xhr.onload = () => {
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(xhr.responseText) as Record<string, unknown>;
+      } catch {
+        data = {};
+      }
+      if (xhr.status === 201 && typeof data.sourceId === "string") {
+        resolve({ sourceId: data.sourceId });
+        return;
+      }
+      const error = data.error as
+        { code?: unknown; message?: unknown } | undefined;
+      if (xhr.status === 401 && error?.code === "authentication_required") {
+        clearSessionBinding();
+        redirectToUnlock();
+      }
+      reject(
+        new RepositoryRequestError(
+          xhr.status,
+          typeof error?.code === "string" ? error.code : "unknown",
+          typeof error?.message === "string" ? error.message : GENERIC_ERROR,
+          data,
+        ),
+      );
+    };
+    xhr.send(file);
+  });
+  return { promise, cancel: () => xhr.abort() };
+}
+
+export const sourceClient = {
+  getSource: (id: string, signal?: AbortSignal) =>
+    request<{ source: ImportSource }>(
+      `/api/sources/${encodeURIComponent(id)}`,
+      { signal },
+    ),
+  abandon: (id: string) =>
+    request<void>(`/api/sources/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  setPatterns: (id: string, patterns: string[]) =>
+    request<{ sourceId: string }>(
+      `/api/sources/${encodeURIComponent(id)}/exclusions`,
+      {
+        method: "PUT",
+        body: { patterns },
+      },
+    ),
+  localRoots: (signal?: AbortSignal) =>
+    request<{ enabled: boolean; supported: boolean | null; roots: string[] }>(
+      "/api/local/roots",
+      {
+        signal,
+      },
+    ),
+  browse: (path: string, signal?: AbortSignal) =>
+    request<{
+      path: string;
+      root: string;
+      parent: string | null;
+      directories: string[];
+      truncated: boolean;
+      hasGit: boolean;
+    }>(`/api/local/browse?${new URLSearchParams({ path })}`, { signal }),
+  createLocalSource: (
+    projectId: string,
+    path: string,
+    exclusionPatterns: string[],
+  ) =>
+    request<{ sourceId: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/local-sources`,
+      { method: "POST", body: { path, exclusionPatterns } },
+    ),
+  importArchive: (projectId: string, sourceId: string, name: string) =>
+    request<{ repositoryId: string; importId: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/repositories/archive`,
+      { method: "POST", body: { sourceId, name } },
+    ),
+  importLocal: (
+    projectId: string,
+    input: {
+      sourceId: string;
+      name: string;
+      mode: "git" | "files";
+      branch?: string;
+    },
+  ) =>
+    request<{ repositoryId: string; importId: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/repositories/local`,
+      { method: "POST", body: input },
+    ),
+};
+
+/** Patterns typed one per line: blank lines ignored, at most 100. */
+export function parsePatternText(text: string) {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 100);
 }

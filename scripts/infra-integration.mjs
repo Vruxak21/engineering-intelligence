@@ -5,9 +5,11 @@ import {
   readFileSync,
   writeFileSync,
   chmodSync,
+  readdirSync,
   unlinkSync,
   rmSync,
 } from "node:fs";
+import { join } from "node:path";
 import { open, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
@@ -244,6 +246,7 @@ try {
       "tests/ingestion-pipeline.test.ts",
       "tests/ing002-integration.test.ts",
       "tests/ing002-pipeline.test.ts",
+      "tests/ing003-pipeline.test.ts",
     ],
     root,
     isolatedEnv,
@@ -280,10 +283,30 @@ try {
       )
         throw error;
     }
-    rmSync(fileURLToPath(new URL(`../${testDataDir}/`, import.meta.url)), {
-      recursive: true,
-      force: true,
-    });
+    const testData = fileURLToPath(
+      new URL(`../${testDataDir}/`, import.meta.url),
+    );
+    // Published snapshots are read-only (directories 0500): restore owner write first.
+    makeRemovable(testData);
+    rmSync(testData, { recursive: true, force: true });
   }
   process.exitCode = exitCode;
+}
+
+/**
+ * Gives the owner write permission on every real directory (links are not followed).
+ * @param {string} root
+ */
+function makeRemovable(root) {
+  const pending = [root];
+  while (pending.length > 0) {
+    const current = /** @type {string} */ (pending.pop());
+    try {
+      chmodSync(current, 0o700);
+      for (const entry of readdirSync(current, { withFileTypes: true }))
+        if (entry.isDirectory()) pending.push(join(current, entry.name));
+    } catch {
+      // Gone or unreadable: rmSync reports what cannot be removed.
+    }
+  }
 }

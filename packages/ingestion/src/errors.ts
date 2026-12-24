@@ -25,6 +25,16 @@ export const IMPORT_ERROR_CODES = [
   "credential_unavailable",
   "connection_missing",
   "access_denied",
+  // ING-003: archive and local project imports.
+  "archive_invalid",
+  "archive_bomb",
+  "archive_ambiguous",
+  "source_changed",
+  "source_missing",
+  "source_unavailable",
+  "upload_missing",
+  "storage_quota",
+  "local_git_unsafe",
   "internal",
 ] as const;
 
@@ -35,6 +45,8 @@ const TRANSIENT = new Set<ImportErrorCode>([
   "timeout",
   "ref_changed",
   "rate_limited",
+  // ING-003 (owner decision Q12): a local file changed while it was read; retry.
+  "source_changed",
   "internal",
 ]);
 
@@ -71,6 +83,24 @@ export const IMPORT_ERROR_MESSAGES: Record<ImportErrorCode, string> = {
     "This private repository has no GitHub connection. Reconnect it to a connection that can read it.",
   access_denied:
     "The connection's token cannot read this repository. Check the token's repository access and permissions (Contents and Metadata: read-only), or an organisation approval may be pending.",
+  archive_invalid:
+    "The archive is not a valid ZIP file, or its structure is inconsistent (for example local and central headers disagree, or entries are truncated or corrupt).",
+  archive_bomb:
+    "The archive expands far beyond its size or the configured limits (a possible ZIP bomb), so it was not imported.",
+  archive_ambiguous:
+    "The archive contains ambiguous paths (duplicates, Unicode normalisation collisions, a file and folder with the same name, or absolute or parent-directory paths), so it was not imported.",
+  source_changed:
+    "Files in the project folder changed while they were being read. The import will be retried.",
+  source_missing:
+    "The project folder no longer exists or is no longer inside an allowed local root.",
+  source_unavailable:
+    "Local project import is disabled or cannot be used safely on this system. See SETUP.md (local projects).",
+  upload_missing:
+    "The uploaded archive is no longer available. Upload it again.",
+  storage_quota:
+    "Repository storage has reached its configured limit (IMPORT_MAX_STORAGE_BYTES). Delete repositories or raise the limit.",
+  local_git_unsafe:
+    "This folder's Git metadata uses features that cannot be read safely (for example alternates, links outside the folder or command settings). Import it as files only.",
   internal: "The import failed because of an internal error.",
 };
 

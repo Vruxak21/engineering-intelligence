@@ -18,6 +18,7 @@ import {
   StorageOwnershipError,
   type StorageOwnership,
 } from "../packages/ingestion/src/storage-ownership.ts";
+import { removeTree } from "./helpers/remove-tree.ts";
 
 const INSTALLATION = randomUUID();
 const IDLE_PROCESSES: ProcessGuard = {
@@ -39,7 +40,7 @@ beforeEach(async () => {
   storage = await createLocalStorage(root);
 });
 afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
+  await removeTree(root);
 });
 
 function fakeStore(overrides: Partial<MaintenanceStore> = {}) {

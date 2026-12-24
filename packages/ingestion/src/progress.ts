@@ -66,7 +66,8 @@ export function createCloneProgressParser() {
 
 /** Overall import percentage from a phase and the phase's own 0–100 progress. */
 export function overallPercent(
-  phase: "resolving" | "cloning" | "discovering" | "publishing" | "done",
+  phase:
+    "resolving" | "cloning" | "reading" | "discovering" | "publishing" | "done",
   phasePercent = 0,
 ) {
   const clamp = Math.max(0, Math.min(100, phasePercent));
@@ -74,6 +75,8 @@ export function overallPercent(
     case "resolving":
       return Math.round(clamp * 0.05);
     case "cloning":
+    // ING-003: reading an archive or folder takes the place of cloning.
+    case "reading":
       return 5 + Math.round(clamp * 0.65);
     case "discovering":
       return 70 + Math.round(clamp * 0.25);

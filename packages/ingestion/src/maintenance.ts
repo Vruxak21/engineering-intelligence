@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { newestModification } from "./fs-utils.ts";
 import {
   REPOSITORIES_DIRECTORY,
@@ -6,6 +7,7 @@ import {
   type RepositoryDirectoryStorage,
 } from "./import-job.ts";
 import type { ProcessGuard } from "./process-guard.ts";
+import { uploadPath } from "./source-inspection.ts";
 import {
   isOwnershipVerified,
   StorageOwnershipError,
@@ -41,6 +43,11 @@ export type DeletionStore = {
   ): Promise<"deleted" | "missing" | "blocked">;
   /** Ids of every import of the repository (temporary clones are named after them). */
   listImportIds(repositoryId: string): Promise<string[]>;
+  /**
+   * ING-003 (T3-01): ids of the repository's uploaded archives. Their rows go with the
+   * repository (cascade), so their files are removed here rather than by source release.
+   */
+  listArchiveSourceIds?(repositoryId: string): Promise<string[]>;
 };
 
 export type StorageGuards = {
@@ -108,11 +115,20 @@ export async function runRepositoryDeletion(
     await deps.storage.removeDirectoryTree(temporary);
   }
   await deps.storage.removeDirectoryTree(relative);
+  const archives =
+    (await deps.store.listArchiveSourceIds?.(repositoryId)) ?? [];
   const result = await deps.store.deleteRepositoryRows(
     repositoryId,
     deps.staleMs,
   );
   if (result === "blocked") throw new DeletionBlockedError();
+  // After the rows: an archive must not disappear while a row still promises it. If this
+  // process stops in between, maintenance sweeps the orphaned files (T3-01).
+  for (const id of archives) {
+    const path = await uploadPath(deps.storage, id);
+    await rm(path, { force: true });
+    await rm(`${path}.part`, { force: true });
+  }
   return result;
 }
 

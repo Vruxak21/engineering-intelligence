@@ -153,3 +153,43 @@ pnpm 12 checks the lockfile against `minimumReleaseAge` and `trustPolicy` before
 - Two signals sent back to back can reach Node as one; test "second Ctrl+C" paths with a delay between signals.
 - A second checkout of the same repository shares the default Compose project name. Pin every compose call with `-p`, record the project in the checkout's generated env file, and refuse to generate credentials when the project already has containers.
 - `osascript … to quit` can be declined by the app (error -128); check the result instead of assuming the app quit.
+
+## 21 December 2026 — ING-003 ZIP and local import
+
+- On macOS, `O_NOFOLLOW_ANY` combined with `O_NOFOLLOW` gives `EINVAL`; use `O_NOFOLLOW_ANY` alone. `/dev/fd/N` cannot list a directory, so a macOS walk needs identity checks around path-based listings.
+- macOS temporary folders sit behind `/var` → `/private/var`; tests that compare real paths must `realpathSync` their temp roots.
+- `git mktree` refuses missing objects but accepts `.git` and its disguised forms. Validate tree names yourself, on the raw decoded name: display escaping hides HFS-ignorable characters.
+- **Corrected in the ING-003 review (22 December 2026):** `-c` overrides given to `git clone` or `git ls-remote` do **not** reach `upload-pack` on `file://` transports. Git 2.56.1 strips them, and a `-c uploadpack.hiderefs` test still lists the hidden branch. The source side is protected instead by upload-pack ignoring the repository's own program-naming settings, by the inspection deny-list and by the start-up isolation probe. Test a claimed protection by its observable effect, not by a probe that would also pass without it.
+- Let `yauzl` close a descriptor opened with `fromFd` (`zipfile.close()`); closing it as well raises an uncaught `EBADF`.
+- `Number("")` is 0: validate numeric headers with a digit pattern before converting.
+- Before a report claims coverage, compare it with the actual test names. Doing so found two missing tests (parent-directory swap, protected paths), which were added.
+- A cascade delete can strand files that only a database row points to. Make the files' owner (here, upload archives) release them before, or as part of, deleting the row, and check orphans with a filesystem scan after deletion (ING-003 T3-01).
+- When a pg-boss retry seems "lost", compare the database container's clock with the host's before blaming the code: pg-boss schedules and claims by the database's `now()`, and the Docker Desktop VM clock drifted by about 10 minutes during ING-003 testing.
+
+## 22 December 2026 — ING-003 remediation
+
+- pg-boss 12's graceful `stop()` does not wait for running handlers: it fails them into a randomised backoff retry timed by the database clock. Before stopping, call `offWork(name, { wait: true })` (bounded) so handlers finish their bookkeeping while the queue and pool are open, and have an interrupted job send its own replacement instead of relying on a retry.
+- Node frees socket chunk buffers (external memory) only after about 64 MiB of them have built up, whatever the stream's flow control. A young-generation collection every few MiB (`v8.setFlagsFromString("--expose-gc")` at start-up, then `gc({ type: "minor" })`) bounds it. Measure upload memory on a warm process: a cold process's first request adds tens of MiB of one-off growth.
+- Making stored trees read-only breaks every plain recursive delete: test clean-ups, harness scripts and manual `rm -rf`. Restore owner write on directories (without following links) before deleting, and document it for owners.
+- A shared test database makes counts like "maintenance requeued exactly 1 import" depend on file order. Include the rows themselves in the assertion message so a failure explains itself.
+- A test that fixes a requirement can invalidate the setup of another test that relied on the old behaviour (C03 assumed an archive survived its import). Re-read neighbouring tests' premises after each fix.
+- Measure memory where it is spent, not where it is expected. ING-003's upload memory was mostly an unrelated hook: the ING-002 credential guard walked every request body, and for an upload the body is the request stream, so the walk crossed runtime internals. Generic "inspect every request" hooks must accept only parsed data (plain objects, arrays, strings). A memory log plus a CPU profile of the built server found it in one run; in-process harnesses with stub stores did not reproduce it.
+
+## 24 December 2026 — ING-003 formal review
+
+- A remediation can remove a protection it never knew it provided. The narrowed credential guard stopped walking the upload stream and so stopped refusing token-shaped file-name headers, which the old walk had caught by accident. When narrowing a generic check, list what it covered in practice (including by accident) and test those inputs explicitly.
+- A fix verified against the API alone is not verified for users who reach the API through a proxy. Early refusals delivered to raw clients became 502 through Node `fetch` with a streaming body. Test refusal delivery through every hop a user's request takes, with bodies large enough to outrun the server's drain.
+- Display escaping must never feed classification. Classify on the raw decoded name, and bump the rules version whenever classification changes.
+- Check that every limit a module declares is enforced. The archive reader declared path-length and depth limits it never applied, which left a quadratic loop open to hostile names.
+- Fresh-context reviewers given the code and the requirements, but not the earlier conclusions, found blockers in areas that three green test stages had passed. Verify each of their findings yourself before classifying it.
+
+## 24 December 2026 — ING-003 review remediation
+
+- Fixing a quadratic loop where it was reported is not enough: look for the same cost on every path the same input takes. The archive index was fixed while the exclusion matcher, shared with GitHub imports, still rescanned every parent folder.
+- `fetch` cannot return an answer that arrives while the request body is still being sent and the server then closes. Use `node:http`, ask with `Expect: 100-continue`, and keep the connection open until the client has read the answer: Node closes a `connection: close` response at once.
+- Give work back before cleaning up. A shutdown that requeues first can run out of time without losing anything.
+- Listeners attached after an `await` can miss events that already happened. Check the stream's state (`destroyed`) when attaching.
+- A test must not wait for a state that is only written now and then (an import's phase, about once a second). Wait for an effect that cannot be missed.
+- After writing a regression test, undo the fix in a scratch copy and see that test fail.
+- Never link a scratch copy to the checkout's `node_modules`: `pnpm exec` can reinstall through the links and repoint the real tree. Copy it (`cp -c -R` on APFS) or call the tool's binary directly.
+- A scan that reports nothing may have scanned nothing. Check the number of files. In zsh an unmatched glob stops the command.

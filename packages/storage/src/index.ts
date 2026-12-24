@@ -1,4 +1,5 @@
 import {
+  chmod,
   constants,
   mkdir,
   lstat,
@@ -73,6 +74,32 @@ function normalizeObjectPath(relativePath: string) {
       throw new Error("Storage object path is reserved");
   }
   return normalized;
+}
+
+/**
+ * Gives the owner write and search permission on every directory of a tree, so a read-only
+ * (sealed) snapshot can be removed. Links are never followed: only real directories (by
+ * lstat) change. Entries that vanish meanwhile are ignored.
+ */
+async function makeRemovable(root: string) {
+  const pending = [root];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    try {
+      await chmod(current, 0o700);
+      for (const entry of await readdir(current, { withFileTypes: true }))
+        if (entry.isDirectory()) pending.push(join(current, entry.name));
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )
+        continue;
+      throw error;
+    }
+  }
 }
 
 export async function createLocalStorage(
@@ -249,6 +276,7 @@ export async function createLocalStorage(
     const stat = await lstat(resolvedTemporary);
     if (!stat.isDirectory())
       throw new Error("Temporary storage path is not a directory");
+    await makeRemovable(resolvedTemporary);
     await rm(resolvedTemporary, { recursive: true, force: true });
     temporaryDirectories.delete(resolvedTemporary);
   }
@@ -327,6 +355,8 @@ export async function createLocalStorage(
       throw error;
     }
     if (!stat.isDirectory()) throw new Error("Storage path is not a directory");
+    // Published snapshots are read-only (plan 5.7): owner write is restored first.
+    await makeRemovable(target);
     // rm never follows symlinks inside the tree; it removes the links themselves.
     await rm(target, { recursive: true, force: true });
   }

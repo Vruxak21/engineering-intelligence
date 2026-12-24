@@ -2,8 +2,9 @@ import { createApp } from "./app.ts";
 import { apiPort } from "./env.ts";
 import { createApiReadiness } from "./readiness.ts";
 import { createApiShutdown } from "./shutdown.ts";
+import { youngGenerationCollector } from "./gc.ts";
 import { fileURLToPath } from "node:url";
-import { isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import {
   importEnv,
   infrastructureEnv,
@@ -12,13 +13,20 @@ import {
 } from "@local/config";
 import {
   createGitHubConnectionStore,
+  createImportSourceStore,
   createInfrastructureDatabase,
   createLocalSessionStore,
   createRepositoryPool,
   createRepositoryStore,
   type InfrastructureDatabase,
 } from "@local/database";
-import { createCredentialVault, createGitHubClient } from "@local/ingestion";
+import {
+  createCredentialVault,
+  createGitHubClient,
+  createLocalSourceAccess,
+  freeBytes,
+  parseLocalRoots,
+} from "@local/ingestion";
 import { loadSecretFile } from "@local/storage";
 import { createLocalAuth } from "./local-auth.ts";
 import {
@@ -180,10 +188,61 @@ if (port !== undefined && !testModeRefused) {
         }
       : undefined;
 
+  // ING-003 (Q3): local folders only under configured roots; Revfolio's own data and key
+  // folders are never offered. Without roots (the default) local import is disabled.
+  const localRoots = parseLocalRoots(importSettings.IMPORT_LOCAL_ROOTS);
+  const local =
+    localRoots.length > 0
+      ? await createLocalSourceAccess({
+          roots: localRoots,
+          protectedPaths: [
+            storage.root,
+            resolve(repositoryRoot, ".local"),
+            dirname(keyPath(security.credentialKeyFile)),
+            dirname(accessKeyFile),
+          ],
+        })
+      : undefined;
+  const sourceStore = repositoryPool
+    ? createImportSourceStore(repositoryPool)
+    : undefined;
+
   const app = createApp({
     readiness,
     auth,
     github,
+    sources:
+      repositoryStore && sourceStore
+        ? {
+            sources: sourceStore,
+            repositories: repositoryStore,
+            jobs: {
+              sendImport: (importId) =>
+                jobs
+                  ? jobs.sendImport(importId)
+                  : Promise.reject(new Error("queue unavailable")),
+              sendInspect: (sourceId) =>
+                jobs
+                  ? jobs.sendInspect(sourceId)
+                  : Promise.reject(new Error("queue unavailable")),
+            },
+            storage,
+            local,
+            limits: {
+              maxUploadBytes: importSettings.IMPORT_MAX_UPLOAD_BYTES,
+              maxStorageBytes: importSettings.IMPORT_MAX_STORAGE_BYTES,
+              minFreeBytes: importSettings.IMPORT_MIN_FREE_BYTES,
+              uploadTtlMs: importSettings.IMPORT_UPLOAD_TTL_MS,
+              uploadIdleMs: importSettings.IMPORT_UPLOAD_IDLE_TIMEOUT_MS,
+              uploadTotalMs: importSettings.IMPORT_UPLOAD_TOTAL_TIMEOUT_MS,
+              maxAttempts: importSettings.IMPORT_MAX_ATTEMPTS,
+            },
+            freeBytes,
+            collectGarbage: youngGenerationCollector(),
+            log: (event) =>
+              console.info(JSON.stringify({ service: "api", ...event })),
+          }
+        : undefined,
     repositories: repositoryStore
       ? {
           store: repositoryStore,
@@ -200,6 +259,18 @@ if (port !== undefined && !testModeRefused) {
           maxAttempts: importSettings.IMPORT_MAX_ATTEMPTS,
           log: (event) =>
             console.info(JSON.stringify({ service: "api", ...event })),
+          // T3-02: re-imports are refused when the quota is used up (the archive being
+          // re-imported is not counted; publishing re-checks under lock).
+          quotaExhausted: sourceStore
+            ? async (sourceId?: string) => {
+                let usage = await sourceStore.storageUsage();
+                if (sourceId) {
+                  const source = await sourceStore.getSource(sourceId);
+                  if (source?.kind === "archive") usage -= source.byteSize ?? 0;
+                }
+                return usage >= importSettings.IMPORT_MAX_STORAGE_BYTES;
+              }
+            : undefined,
         }
       : undefined,
   });

@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import type { Writable } from "node:stream";
 import { existsSync } from "node:fs";
 import { setPriority } from "node:os";
 import { dirname } from "node:path";
@@ -76,6 +78,16 @@ export type GitRunOptions = {
   auth?: GitAuth;
   /** Origin the credential is scoped to; derived from the remote URL. */
   authScope?: string;
+  /**
+   * ING-003: streams standard input with backpressure (instead of `stdin`). A rejection
+   * stops Git and is rethrown.
+   */
+  writeStdin?: (stdin: Writable) => Promise<void>;
+  /**
+   * ING-003: run with the local-source transport policy (file:// only, see
+   * {@link localSourceConfigArguments}) instead of the GitHub one.
+   */
+  localSource?: boolean;
 };
 
 /** A GitHub connection's token for one command. Never logged or stored by the runner. */
@@ -194,6 +206,41 @@ export function gitConfigArguments(
     "maintenance.auto=false",
     "http.lowSpeedLimit=1000",
     "http.lowSpeedTime=60",
+  ];
+  return settings.flatMap((setting) => ["-c", setting]);
+}
+
+/**
+ * ING-003: command-line configuration for our own Git process when it reads a local
+ * repository the owner selected. Only the file transport is allowed, and every setting that
+ * can name a program is forced off or empty. These settings do not reach the `upload-pack`
+ * process that reads the source repository (Git clears them when it starts one for another
+ * repository); local-git.ts lists what protects that side.
+ */
+export function localSourceConfigArguments(): string[] {
+  const settings = [
+    "protocol.allow=never",
+    "protocol.file.allow=always",
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=false",
+    "core.untrackedCache=false",
+    "core.symlinks=false",
+    "core.askPass=",
+    "core.sshCommand=",
+    "core.gitProxy=",
+    "core.pager=cat",
+    "core.editor=" + falseCommand(),
+    "core.alternateRefsCommand=",
+    "credential.helper=",
+    "transfer.fsckObjects=true",
+    "fetch.fsckObjects=true",
+    "uploadpack.allowFilter=false",
+    "uploadpack.allowAnySHA1InWant=false",
+    "submodule.recurse=false",
+    "fetch.recurseSubmodules=false",
+    "safe.bareRepository=explicit",
+    "gc.auto=0",
+    "maintenance.auto=false",
   ];
   return settings.flatMap((setting) => ["-c", setting]);
 }
@@ -329,6 +376,10 @@ export function createGitRunner(options: GitRunnerOptions) {
 
   const environment = buildGitEnvironment(options);
   const configArguments = gitConfigArguments(options);
+  // ING-003: the local-source policy has its own environment: only file:// is allowed, and
+  // only for commands that ask for it.
+  const localEnvironment = { ...environment, GIT_ALLOW_PROTOCOL: "file" };
+  const localConfigArguments = localSourceConfigArguments();
   let checkedVersion: Promise<GitVersion> | undefined;
 
   function assertRemote(url: string) {
@@ -346,20 +397,22 @@ export function createGitRunner(options: GitRunnerOptions) {
     return new Promise<GitRunResult>((resolve, reject) => {
       runOptions.signal?.throwIfAborted();
       const fullArgs = [
-        ...configArguments,
+        ...(runOptions.localSource ? localConfigArguments : configArguments),
         ...(runOptions.gitDir ? [`--git-dir=${runOptions.gitDir}`] : []),
         ...args,
       ];
       const child = spawn(options.binary, fullArgs, {
         // Allowlisted environment only; nothing is inherited from the worker process. A
         // credential, when present, is added to this command's copy only (ING-002).
-        env: (runOptions.auth
-          ? withAuthorizationHeader(
-              environment,
-              runOptions.auth,
-              runOptions.authScope ?? "https://github.com/",
-            )
-          : environment) as NodeJS.ProcessEnv,
+        env: (runOptions.localSource
+          ? localEnvironment
+          : runOptions.auth
+            ? withAuthorizationHeader(
+                environment,
+                runOptions.auth,
+                runOptions.authScope ?? "https://github.com/",
+              )
+            : environment) as NodeJS.ProcessEnv,
         cwd: options.homeDirectory,
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
@@ -427,7 +480,16 @@ export function createGitRunner(options: GitRunnerOptions) {
       child.stdin?.on("error", () => {
         // EPIPE when Git exits before reading all input; the exit code reports the failure.
       });
-      if (runOptions.stdin) child.stdin?.end(runOptions.stdin);
+      if (runOptions.writeStdin && child.stdin) {
+        const stdin = child.stdin;
+        runOptions.writeStdin(stdin).then(
+          () => stdin.end(),
+          (error: unknown) =>
+            terminate(
+              error instanceof Error ? error : new Error(String(error)),
+            ),
+        );
+      } else if (runOptions.stdin) child.stdin?.end(runOptions.stdin);
       else child.stdin?.end();
 
       child.once("error", (error) => {
@@ -791,7 +853,311 @@ export function createGitRunner(options: GitRunnerOptions) {
     return results;
   }
 
+  // ------------------------------------------------------------ ING-003
+
+  /** Creates an empty bare repository used only as an object store. */
+  async function initObjectStore(gitDir: string, signal?: AbortSignal) {
+    await checkVersion();
+    const result = await run(
+      ["init", "--bare", "--quiet", "--template=", "--", gitDir],
+      { signal, timeoutMs: 30_000, maxStdoutBytes: 4096 },
+    ).catch(mapThrown);
+    if (result.code !== 0) throw new ImportError("internal");
+  }
+
+  /**
+   * Streams blobs into `git fast-import` (blobs only: no commits, no refs, no marks file).
+   * `produce` calls `writeBlob` once per included file; each blob's Git SHA-1 is computed
+   * here and later proven present by `mktree`, which refuses missing objects.
+   */
+  async function writeBlobs(
+    gitDir: string,
+    produce: (writeBlob: (content: Buffer) => Promise<string>) => Promise<void>,
+    input: { signal?: AbortSignal; timeoutMs: number },
+  ): Promise<void> {
+    const result = await run(
+      ["fast-import", "--quiet", "--done", "--max-pack-size=0", "--depth=10"],
+      {
+        gitDir,
+        signal: input.signal,
+        timeoutMs: input.timeoutMs,
+        maxStdoutBytes: 64 * 1024,
+        writeStdin: async (stdin) => {
+          const write = (chunk: Buffer | string) =>
+            new Promise<void>((resolve, reject) => {
+              const ok = stdin.write(chunk, (error) => {
+                if (error) reject(error);
+              });
+              if (ok) resolve();
+              else stdin.once("drain", resolve);
+            });
+          await produce(async (content) => {
+            await write(`blob\ndata ${content.length}\n`);
+            await write(content);
+            await write("\n");
+            return gitBlobSha(content);
+          });
+          await write("done\n");
+        },
+      },
+    ).catch(mapThrown);
+    if (result.code !== 0) throw new ImportError("integrity_failed");
+  }
+
+  /**
+   * Writes trees with `git mktree -z --batch`, children before parents. Returns the tree
+   * SHAs in input order. `mktree` verifies that every entry's object exists with its type.
+   */
+  async function makeTrees(
+    gitDir: string,
+    trees: readonly Buffer[],
+    input: { signal?: AbortSignal; timeoutMs: number },
+  ): Promise<string[]> {
+    if (trees.length === 0) return [];
+    // An empty record separates batch trees, so an empty tree (a snapshot with nothing
+    // included) is written on its own; only a root can be empty.
+    const single = trees.length === 1;
+    const result = await run(
+      single ? ["mktree", "-z"] : ["mktree", "-z", "--batch"],
+      {
+        gitDir,
+        signal: input.signal,
+        timeoutMs: input.timeoutMs,
+        maxStdoutBytes: trees.length * 41 + 64,
+        writeStdin: async (stdin) => {
+          for (const [index, tree] of trees.entries()) {
+            if (index > 0) stdin.write("\0");
+            if (!stdin.write(tree))
+              await new Promise((done) => stdin.once("drain", done));
+          }
+        },
+      },
+    ).catch(mapThrown);
+    const lines = result.stdout.toString("latin1").split("\n").filter(Boolean);
+    if (
+      result.code !== 0 ||
+      lines.length !== trees.length ||
+      !lines.every((line) => /^[0-9a-f]{40}$/.test(line))
+    )
+      throw new ImportError("integrity_failed");
+    return lines;
+  }
+
+  /** Points `refs/revfolio/snapshot` at a source snapshot's root tree (no commit exists). */
+  async function setSnapshotTreeRef(
+    gitDir: string,
+    treeSha: string,
+    signal?: AbortSignal,
+  ) {
+    if (!/^[0-9a-f]{40}$/.test(treeSha))
+      throw new ImportError("integrity_failed");
+    const result = await run(
+      ["update-ref", "--no-deref", "refs/revfolio/snapshot", treeSha],
+      { gitDir, signal, timeoutMs: 30_000, maxStdoutBytes: 4096 },
+    ).catch(mapThrown);
+    if (result.code !== 0) throw new ImportError("integrity_failed");
+  }
+
+  /** Reads a configuration file as data (no includes are followed). */
+  async function readConfigFile(path: string, signal?: AbortSignal) {
+    const result = await run(
+      ["config", "--file", path, "--no-includes", "--list", "--null"],
+      { signal, timeoutMs: 10_000, maxStdoutBytes: 256 * 1024 },
+    ).catch(mapThrown);
+    if (result.code !== 0) return null;
+    const entries: Array<{ key: string; value: string }> = [];
+    for (const record of result.stdout.toString("utf8").split("\0")) {
+      if (!record) continue;
+      const newline = record.indexOf("\n");
+      entries.push(
+        newline === -1
+          ? { key: record.toLowerCase(), value: "" }
+          : {
+              key: record.slice(0, newline).toLowerCase(),
+              value: record.slice(newline + 1),
+            },
+      );
+    }
+    return entries;
+  }
+
+  function localUrl(realPath: string) {
+    if (!realPath.startsWith("/") || /[\0\n\r]/.test(realPath))
+      throw new Error("Refusing a local path that is not absolute");
+    return `file://${encodeURI(realPath).replaceAll("#", "%23").replaceAll("?", "%3F")}`;
+  }
+
+  /** Branches of a local repository, through upload-pack (never its working tree). */
+  async function listLocalBranches(
+    realPath: string,
+    input: { signal?: AbortSignal; maxBranches: number },
+  ): Promise<{
+    head: string | null;
+    branches: Array<{ name: string; sha: string }>;
+  }> {
+    await checkVersion();
+    const result = await run(
+      [
+        "ls-remote",
+        "--symref",
+        "--",
+        localUrl(realPath),
+        "HEAD",
+        "refs/heads/*",
+      ],
+      {
+        localSource: true,
+        signal: input.signal,
+        timeoutMs: 30_000,
+        maxStdoutBytes: input.maxBranches * 400 + 4096,
+      },
+    ).catch((error: unknown) => {
+      if (error instanceof GitOutputLimitError)
+        throw new ImportError("too_many_files");
+      return mapThrown(error);
+    });
+    if (result.code !== 0) throw new ImportError("local_git_unsafe");
+    const text = result.stdout.toString("utf8");
+    const head =
+      /^ref: refs\/heads\/([^\t\n]+)\tHEAD$/m.exec(text)?.[1] ?? null;
+    const branches: Array<{ name: string; sha: string }> = [];
+    for (const match of text.matchAll(
+      /^([0-9a-f]{40})\trefs\/heads\/([^\n]+)$/gm,
+    )) {
+      const name = match[2]!;
+      if (isSafeBranchName(name)) branches.push({ name, sha: match[1]! });
+      if (branches.length >= input.maxBranches) break;
+    }
+    return { head: head && isSafeBranchName(head) ? head : null, branches };
+  }
+
+  /**
+   * Depth-1 bare clone of one branch of a local repository through upload-pack
+   * (`--no-local`: objects are transferred and checked, never hard-linked or copied).
+   */
+  async function cloneLocalBare(input: {
+    realPath: string;
+    branch: string;
+    destination: string;
+    signal?: AbortSignal;
+    timeoutMs: number;
+    maxBytes: number;
+    hasFreeSpace?: () => Promise<boolean>;
+  }): Promise<void> {
+    if (!isSafeBranchName(input.branch))
+      throw new ImportError("integrity_failed");
+    await checkVersion();
+    const sizeController = new AbortController();
+    const combined = input.signal
+      ? AbortSignal.any([input.signal, sizeController.signal])
+      : sizeController.signal;
+    let stopCode: "too_large" | "disk_space" | undefined;
+    let checking = false;
+    const sizeTimer = setInterval(() => {
+      if (checking) return;
+      checking = true;
+      void Promise.all([
+        directorySize(input.destination, input.maxBytes),
+        input.hasFreeSpace ? input.hasFreeSpace() : Promise.resolve(true),
+      ])
+        .then(([size, enoughSpace]) => {
+          if (stopCode) return;
+          if (size > input.maxBytes) stopCode = "too_large";
+          else if (!enoughSpace) stopCode = "disk_space";
+          if (stopCode) sizeController.abort(new ImportError(stopCode));
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          checking = false;
+        });
+    }, 1000);
+    try {
+      const result = await run(
+        [
+          "clone",
+          "--bare",
+          "--no-local",
+          "--template=",
+          "--single-branch",
+          "--branch",
+          input.branch,
+          "--depth",
+          "1",
+          "--no-tags",
+          "--",
+          localUrl(input.realPath),
+          input.destination,
+        ],
+        {
+          localSource: true,
+          signal: combined,
+          timeoutMs: input.timeoutMs,
+          maxStdoutBytes: 1024 * 1024,
+        },
+      ).catch(mapThrown);
+      if (result.code !== 0) {
+        if (stopCode) throw new ImportError(stopCode);
+        const code = classifyGitFailure(result.stderrTail);
+        throw new ImportError(
+          code === "integrity_failed" ? code : "source_unavailable",
+        );
+      }
+      if (
+        (await directorySize(input.destination, input.maxBytes)) >
+        input.maxBytes
+      )
+        throw new ImportError("too_large");
+      if (input.hasFreeSpace && !(await input.hasFreeSpace()))
+        throw new ImportError("disk_space");
+    } finally {
+      clearInterval(sizeTimer);
+    }
+  }
+
+  /**
+   * Start-up isolation probe only: a one-commit working repository built by Revfolio itself
+   * (never imported content), which the probe then makes hostile.
+   */
+  async function buildProbeRepository(directory: string) {
+    await checkVersion();
+    const init = await run(
+      [
+        "init",
+        "--quiet",
+        "--template=",
+        "--initial-branch=main",
+        "--",
+        directory,
+      ],
+      { timeoutMs: 30_000, maxStdoutBytes: 4096 },
+    ).catch(mapThrown);
+    if (init.code !== 0) throw new ImportError("internal");
+    const gitDir = `${directory}/.git`;
+    const content = "probe\n";
+    const stream =
+      `blob\nmark :1\ndata ${Buffer.byteLength(content)}\n${content}\n` +
+      "commit refs/heads/main\n" +
+      "committer Revfolio probe <probe@invalid> 0 +0000\n" +
+      "data 6\nprobe\n" +
+      "M 100644 :1 probe.txt\n\ndone\n";
+    const imported = await run(["fast-import", "--quiet", "--done"], {
+      gitDir,
+      stdin: Buffer.from(stream),
+      timeoutMs: 30_000,
+      maxStdoutBytes: 4096,
+    }).catch(mapThrown);
+    if (imported.code !== 0) throw new ImportError("internal");
+  }
+
   return {
+    buildProbeRepository,
+    initObjectStore,
+    writeBlobs,
+    makeTrees,
+    setSnapshotTreeRef,
+    readConfigFile,
+    listLocalBranches,
+    cloneLocalBare,
     checkVersion,
     lsRemoteHead,
     cloneBare,
@@ -803,6 +1169,16 @@ export function createGitRunner(options: GitRunnerOptions) {
     describeInvocation: () => ({
       environment: { ...environment },
       configArguments: [...configArguments],
+      localEnvironment: { ...localEnvironment },
+      localConfigArguments: [...localConfigArguments],
     }),
   };
+}
+
+/** Git's SHA-1 object id of a blob. */
+export function gitBlobSha(content: Buffer): string {
+  return createHash("sha1")
+    .update(`blob ${content.length}\0`)
+    .update(content)
+    .digest("hex");
 }

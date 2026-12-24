@@ -21,6 +21,7 @@ export default defineConfig({
       "tests/ingestion-pipeline.test.ts",
       "tests/ing002-integration.test.ts",
       "tests/ing002-pipeline.test.ts",
+      "tests/ing003-pipeline.test.ts",
       "tests/web/**",
     ],
   },

@@ -729,10 +729,14 @@ export function registerGitHubRoutes(
         const inProject = await repositories.listRepositories(
           request.query.projectId.toLowerCase(),
         );
+        // ING-003: archive and local repositories have no owner and never match.
         existing = new Set(
-          (inProject ?? []).map(
-            (repository) =>
-              `${repository.owner.toLowerCase()}/${repository.name.toLowerCase()}`,
+          (inProject ?? []).flatMap((repository) =>
+            repository.provider === "github" && repository.owner
+              ? [
+                  `${repository.owner.toLowerCase()}/${repository.name.toLowerCase()}`,
+                ]
+              : [],
           ),
         );
       }

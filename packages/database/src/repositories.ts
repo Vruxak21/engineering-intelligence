@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
+import { STORAGE_QUOTA_LOCK, STORAGE_USAGE_SQL } from "./import-sources.ts";
 
 /**
  * Data access for ING-001 repository import (schema "app").
@@ -14,6 +15,9 @@ import type pg from "pg";
  *    import is still owned and running and the repository is not being deleted.
  */
 
+/** T3-07: the most exclusion patterns a repository may hold (as MAX_EXCLUSION_PATTERNS). */
+const MAX_REPOSITORY_PATTERNS = 100;
+class TooManyPatterns extends Error {}
 export type ProjectSummary = {
   id: string;
   name: string;
@@ -29,7 +33,16 @@ export type ImportStatus =
   | "failed"
   | "cancelled";
 export type ImportPhase =
-  "queued" | "resolving" | "cloning" | "discovering" | "publishing" | "done";
+  | "queued"
+  | "resolving"
+  | "cloning"
+  | "reading"
+  | "discovering"
+  | "publishing"
+  | "done";
+/** ING-003: where a repository's content comes from. */
+export type RepositoryProvider = "github" | "archive" | "local";
+export type LocalMode = "git" | "files";
 export type RepositoryDisplayStatus =
   "pending" | "importing" | "ready" | "failed" | "cancelled" | "deleting";
 
@@ -47,6 +60,11 @@ export type ImportSummary = {
   errorMessage: string | null;
   commitSha: string | null;
   unchanged: boolean;
+  /**
+   * ING-003: whether what was published differs from the preview the import was requested
+   * with (null when the import had no preview).
+   */
+  previewChanged: boolean | null;
   requestedAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -54,8 +72,14 @@ export type ImportSummary = {
 
 export type SnapshotSummary = {
   id: string;
-  commitSha: string;
-  refName: string;
+  /**
+   * "git": a real commit on a real ref. "none": a source-only snapshot (ZIP or folder
+   * without Git) that has no commit, no ref and no history; it is identified by its tree.
+   */
+  history: "git" | "none";
+  commitSha: string | null;
+  refName: string | null;
+  treeSha: string | null;
   rulesVersion: number;
   fileCount: number;
   includedCount: number;
@@ -75,15 +99,26 @@ export type RepositoryAccess = {
   connectionLabel: string | null;
 };
 
+/** ING-003: a local repository's selected folder (shown to the owner only). */
+export type LocalSource = {
+  path: string;
+  mode: LocalMode;
+  branch: string | null;
+};
+
 export type RepositorySummary = {
   id: string;
   projectId: string;
-  provider: "github";
+  provider: RepositoryProvider;
   access: RepositoryAccess;
   visibility: "public" | "private" | null;
-  owner: string;
+  /** GitHub owner; null for archive and local repositories. */
+  owner: string | null;
   name: string;
-  webUrl: string;
+  /** The GitHub page; null for archive and local repositories. */
+  webUrl: string | null;
+  local: LocalSource | null;
+  exclusionPatterns: string[];
   defaultBranch: string | null;
   description: string | null;
   archived: boolean | null;
@@ -99,8 +134,9 @@ export type SnapshotFileRow = {
   ordinal: number;
   path: string;
   pathUtf8: boolean;
-  objectType: "blob" | "commit";
-  objectSha: string;
+  objectType: "blob" | "commit" | "tree";
+  /** Null for source-only rows whose content was never stored (excluded). */
+  objectSha: string | null;
   mode: string;
   sizeBytes: number | null;
   included: boolean;
@@ -116,13 +152,15 @@ export type NewSnapshotFile = {
   pathSha256: Buffer;
   displayPath: string;
   pathUtf8: boolean;
-  objectType: "blob" | "commit";
-  objectSha: string;
+  objectType: "blob" | "commit" | "tree";
+  objectSha: string | null;
   mode: string;
   sizeBytes: number | null;
   included: boolean;
   exclusionReason: string | null;
   language: string | null;
+  /** ING-003: SHA-256 of a source entry's stored content. */
+  contentSha256?: Buffer | null;
 };
 
 export type ClaimedImport = {
@@ -130,17 +168,28 @@ export type ClaimedImport = {
   repositoryId: string;
   attempt: number;
   maxAttempts: number;
+  /** ING-003: the uploaded archive or previewed folder this import reads, if any. */
+  sourceId: string | null;
+  /** ING-003: patterns captured when the import was requested; later edits never apply. */
+  exclusionPatterns: string[];
+  previewDigest: Buffer | null;
   repository: {
-    owner: string;
+    provider: RepositoryProvider;
+    owner: string | null;
     name: string;
-    canonicalUrl: string;
+    canonicalUrl: string | null;
     storageId: string;
+    local: LocalSource | null;
     access:
       | { mode: "anonymous" }
       | { mode: "connection"; connectionId: string | null };
     currentSnapshot: {
       id: string;
-      commitSha: string;
+      history: "git" | "none";
+      commitSha: string | null;
+      treeSha: string | null;
+      contentDigest: Buffer | null;
+      exclusionsDigest: Buffer | null;
       rulesVersion: number;
     } | null;
   };
@@ -149,7 +198,7 @@ export type ClaimedImport = {
 export type ImportOutcome =
   | {
       status: "succeeded";
-      commitSha: string;
+      commitSha: string | null;
       snapshotId: string | null;
       unchanged: boolean;
     }
@@ -190,6 +239,7 @@ type ImportRow = {
   error_message: string | null;
   commit_sha: string | null;
   unchanged: boolean;
+  preview_changed: boolean | null;
   requested_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
@@ -197,7 +247,7 @@ type ImportRow = {
 
 const IMPORT_COLUMNS = `id, repository_id, status, phase, progress_percent, received_bytes,
   files_discovered, attempt, max_attempts, error_code, error_message, commit_sha, unchanged,
-  requested_at, started_at, finished_at`;
+  preview_changed, requested_at, started_at, finished_at`;
 
 function mapImport(row: ImportRow): ImportSummary {
   return {
@@ -214,6 +264,7 @@ function mapImport(row: ImportRow): ImportSummary {
     errorMessage: row.error_message,
     commitSha: row.commit_sha,
     unchanged: row.unchanged,
+    previewChanged: row.preview_changed,
     requestedAt: row.requested_at.toISOString(),
     startedAt: iso(row.started_at),
     finishedAt: iso(row.finished_at),
@@ -224,7 +275,9 @@ const REPOSITORY_SELECT = `
 SELECT r.id, r.project_id, r.provider, r.owner, r.name, r.default_branch, r.description,
   r.archived, r.remote_size_kb, r.lifecycle, r.created_at, r.updated_at,
   r.access_mode, r.connection_id, r.visibility, gc.label AS connection_label,
+  r.local_path, r.local_mode, r.local_branch, r.exclusion_patterns,
   s.id AS s_id, s.commit_sha AS s_commit_sha, s.ref_name AS s_ref_name,
+  s.history AS s_history, s.tree_sha AS s_tree_sha,
   s.rules_version AS s_rules_version, s.file_count AS s_file_count,
   s.included_count AS s_included_count, s.excluded_count AS s_excluded_count,
   s.included_bytes AS s_included_bytes, s.published_at AS s_published_at,
@@ -233,7 +286,8 @@ SELECT r.id, r.project_id, r.provider, r.owner, r.name, r.default_branch, r.desc
   li.received_bytes AS i_received_bytes, li.files_discovered AS i_files_discovered,
   li.attempt AS i_attempt, li.max_attempts AS i_max_attempts, li.error_code AS i_error_code,
   li.error_message AS i_error_message, li.commit_sha AS i_commit_sha,
-  li.unchanged AS i_unchanged, li.requested_at AS i_requested_at,
+  li.unchanged AS i_unchanged, li.preview_changed AS i_preview_changed,
+  li.requested_at AS i_requested_at,
   li.started_at AS i_started_at, li.finished_at AS i_finished_at
 FROM app.repositories r
 LEFT JOIN app.github_connections gc ON gc.id = r.connection_id
@@ -248,7 +302,8 @@ LEFT JOIN LATERAL (
 type RepositoryRow = Record<string, unknown> & {
   id: string;
   project_id: string;
-  owner: string;
+  provider: RepositoryProvider;
+  owner: string | null;
   name: string;
   default_branch: string | null;
   description: string | null;
@@ -261,6 +316,10 @@ type RepositoryRow = Record<string, unknown> & {
   connection_id: string | null;
   connection_label: string | null;
   visibility: "public" | "private" | null;
+  local_path: string | null;
+  local_mode: LocalMode | null;
+  local_branch: string | null;
+  exclusion_patterns: string[];
 };
 
 function mapRepository(row: RepositoryRow): RepositorySummary {
@@ -279,6 +338,7 @@ function mapRepository(row: RepositoryRow): RepositorySummary {
         error_message: row.i_error_message as string | null,
         commit_sha: row.i_commit_sha as string | null,
         unchanged: row.i_unchanged as boolean,
+        preview_changed: row.i_preview_changed as boolean | null,
         requested_at: row.i_requested_at as Date,
         started_at: row.i_started_at as Date | null,
         finished_at: row.i_finished_at as Date | null,
@@ -287,8 +347,10 @@ function mapRepository(row: RepositoryRow): RepositorySummary {
   const currentSnapshot: SnapshotSummary | null = row.s_id
     ? {
         id: row.s_id as string,
-        commitSha: row.s_commit_sha as string,
-        refName: row.s_ref_name as string,
+        history: row.s_history as "git" | "none",
+        commitSha: row.s_commit_sha as string | null,
+        refName: row.s_ref_name as string | null,
+        treeSha: row.s_tree_sha as string | null,
         rulesVersion: row.s_rules_version as number,
         fileCount: row.s_file_count as number,
         includedCount: row.s_included_count as number,
@@ -310,7 +372,7 @@ function mapRepository(row: RepositoryRow): RepositorySummary {
   return {
     id: row.id,
     projectId: row.project_id,
-    provider: "github",
+    provider: row.provider,
     access: {
       state:
         row.access_mode === "anonymous"
@@ -324,7 +386,19 @@ function mapRepository(row: RepositoryRow): RepositorySummary {
     visibility: row.visibility,
     owner: row.owner,
     name: row.name,
-    webUrl: `https://github.com/${row.owner}/${row.name}`,
+    webUrl:
+      row.provider === "github" && row.owner
+        ? `https://github.com/${row.owner}/${row.name}`
+        : null,
+    local:
+      row.provider === "local" && row.local_path && row.local_mode
+        ? {
+            path: row.local_path,
+            mode: row.local_mode,
+            branch: row.local_branch,
+          }
+        : null,
+    exclusionPatterns: row.exclusion_patterns ?? [],
     defaultBranch: row.default_branch,
     description: row.description,
     archived: row.archived,
@@ -375,6 +449,16 @@ function decodeFileCursor(
 }
 
 export type RepositoryStore = ReturnType<typeof createRepositoryStore>;
+
+/** Rolls back a source-repository creation whose source cannot be used. */
+class SourceRefusal extends Error {
+  readonly reason: "source_not_ready" | "source_mismatch";
+
+  constructor(reason: "source_not_ready" | "source_mismatch") {
+    super(reason);
+    this.reason = reason;
+  }
+}
 
 export function createRepositoryStore(pool: pg.Pool) {
   async function transaction<T>(work: (client: pg.PoolClient) => Promise<T>) {
@@ -584,6 +668,7 @@ export function createRepositoryStore(pool: pg.Pool) {
           };
         }
         const importId = randomUUID();
+        // A new repository has no exclusion patterns yet, so the import captures none.
         await client.query(
           `INSERT INTO app.repository_imports (id, repository_id, status, max_attempts)
            VALUES ($1, $2, 'queued', $3)`,
@@ -598,9 +683,18 @@ export function createRepositoryStore(pool: pg.Pool) {
     }
   }
 
+  /**
+   * Queues a re-import. The import captures the exclusion patterns in force now, so later
+   * edits never change what it publishes. ING-003: an archive repository needs a new upload
+   * (`sourceId`); a local one may name a previewed folder source. T3-07: the import uses
+   * the repository's patterns (which apply from the next import) together with the source's
+   * own, and that union becomes the repository's patterns. Patterns are add-only: the union
+   * can only exclude more. A union over the pattern limit is refused, never truncated.
+   */
   async function requestImport(
     repositoryId: string,
     maxAttempts: number,
+    options: { sourceId?: string } = {},
   ): Promise<
     | { ok: true; importId: string }
     | {
@@ -610,27 +704,41 @@ export function createRepositoryStore(pool: pg.Pool) {
           | "deleting"
           | "connection_missing"
           | "credential_invalid"
-          | "credential_expired";
+          | "credential_expired"
+          | "source_required"
+          | "source_not_ready"
+          | "source_mismatch"
+          | "too_many_patterns";
       }
     | { ok: false; reason: "active_exists"; importId: string }
   > {
     try {
       return await transaction(async (client) => {
         const repository = await client.query(
-          `SELECT lifecycle, access_mode, connection_id FROM app.repositories
-           WHERE id = $1 FOR UPDATE`,
+          `SELECT lifecycle, access_mode, connection_id, provider, project_id, local_path,
+             exclusion_patterns
+           FROM app.repositories WHERE id = $1 FOR UPDATE`,
           [repositoryId],
         );
         if (repository.rowCount !== 1)
           return { ok: false as const, reason: "not_found" as const };
-        if (repository.rows[0].lifecycle !== "active")
+        const repo = repository.rows[0];
+        if (repo.lifecycle !== "active")
           return { ok: false as const, reason: "deleting" as const };
-        if (repository.rows[0].access_mode === "connection") {
+        if (repo.provider !== "github" && options.sourceId === undefined) {
+          if (repo.provider === "archive")
+            return { ok: false as const, reason: "source_required" as const };
+        } else if (
+          repo.provider === "github" &&
+          options.sourceId !== undefined
+        ) {
+          return { ok: false as const, reason: "source_mismatch" as const };
+        }
+        if (repo.access_mode === "connection") {
           // ING-002: a disconnected private repository is never re-imported anonymously,
           // and the connection is held FOR SHARE until the import row exists, so a
           // rotation or disconnect cannot interleave (repository row first, then connection).
-          const connectionId = repository.rows[0].connection_id as
-            string | null;
+          const connectionId = repo.connection_id as string | null;
           if (!connectionId)
             return {
               ok: false as const,
@@ -657,15 +765,56 @@ export function createRepositoryStore(pool: pg.Pool) {
               reason: "credential_expired" as const,
             };
         }
+        let patterns = repo.exclusion_patterns as string[];
+        let previewDigest: Buffer | null = null;
+        if (options.sourceId !== undefined) {
+          const attached = await attachSource(client, {
+            sourceId: options.sourceId,
+            projectId: repo.project_id,
+            repositoryId,
+            kind: repo.provider,
+            localPath: repo.local_path,
+          });
+          if (!attached.ok) return attached;
+          const merged = [...patterns];
+          for (const pattern of attached.patterns)
+            if (!merged.includes(pattern)) merged.push(pattern);
+          // Rolls back the source's attachment as well.
+          if (merged.length > MAX_REPOSITORY_PATTERNS)
+            throw new TooManyPatterns();
+          // The preview was computed with the source's patterns only; with more, there is
+          // nothing to compare the import against.
+          previewDigest =
+            merged.length === attached.patterns.length
+              ? attached.previewDigest
+              : null;
+          patterns = merged;
+          await client.query(
+            `UPDATE app.repositories SET exclusion_patterns = $2, updated_at = now()
+             WHERE id = $1`,
+            [repositoryId, patterns],
+          );
+        }
         const importId = randomUUID();
         await client.query(
-          `INSERT INTO app.repository_imports (id, repository_id, status, max_attempts)
-           VALUES ($1, $2, 'queued', $3)`,
-          [importId, repositoryId, maxAttempts],
+          `INSERT INTO app.repository_imports
+             (id, repository_id, status, max_attempts, source_id, exclusion_patterns,
+              preview_digest)
+           VALUES ($1, $2, 'queued', $3, $4, $5, $6)`,
+          [
+            importId,
+            repositoryId,
+            maxAttempts,
+            options.sourceId ?? null,
+            patterns,
+            previewDigest,
+          ],
         );
         return { ok: true as const, importId };
       });
     } catch (error) {
+      if (error instanceof TooManyPatterns)
+        return { ok: false as const, reason: "too_many_patterns" as const };
       if (
         errorCode(error) === "23505" &&
         constraintName(error) === "repository_imports_one_active"
@@ -683,6 +832,206 @@ export function createRepositoryStore(pool: pg.Pool) {
       }
       throw error;
     }
+  }
+
+  /**
+   * ING-003: binds a ready source to an import, once. The source row is locked after the
+   * repository row (the fixed lock order) and moves to 'consumed', so a second import can
+   * never use it; maintenance removes an archive's file once no active import needs it.
+   */
+  async function attachSource(
+    client: pg.PoolClient,
+    input: {
+      sourceId: string;
+      projectId: string;
+      repositoryId: string;
+      kind: RepositoryProvider;
+      localPath: string | null;
+    },
+  ): Promise<
+    | { ok: true; patterns: string[]; previewDigest: Buffer | null }
+    | { ok: false; reason: "source_not_ready" | "source_mismatch" }
+  > {
+    if (!UUID_PATTERN.test(input.sourceId))
+      return { ok: false, reason: "source_mismatch" };
+    const source = await client.query(
+      `SELECT project_id, kind, status, local_path, exclusion_patterns, preview_digest,
+         expires_at
+       FROM app.import_sources WHERE id = $1 FOR UPDATE`,
+      [input.sourceId],
+    );
+    const row = source.rows[0];
+    if (
+      !row ||
+      row.project_id !== input.projectId ||
+      row.kind !== input.kind ||
+      (row.kind === "local" && row.local_path !== input.localPath)
+    )
+      return { ok: false, reason: "source_mismatch" };
+    if (row.status !== "ready" || (row.expires_at as Date) <= new Date())
+      return { ok: false, reason: "source_not_ready" };
+    await client.query(
+      `UPDATE app.import_sources SET status = 'consumed', repository_id = $2,
+         updated_at = now() WHERE id = $1`,
+      [input.sourceId, input.repositoryId],
+    );
+    return {
+      ok: true,
+      patterns: row.exclusion_patterns as string[],
+      previewDigest: row.preview_digest as Buffer | null,
+    };
+  }
+
+  /**
+   * ING-003: creates an archive or local repository and its first import from a ready
+   * source. An archive repository is identified by its name in the project, a local one by
+   * its folder's real path; a duplicate is reported so the caller can offer a re-import.
+   */
+  async function createSourceRepositoryWithImport(input: {
+    projectId: string;
+    provider: "archive" | "local";
+    name: string;
+    nameKey: string;
+    sourceId: string;
+    local?: {
+      path: string;
+      pathKey: string;
+      mode: LocalMode;
+      branch: string | null;
+    };
+    maxAttempts: number;
+  }): Promise<
+    | { ok: true; repositoryId: string; importId: string }
+    | {
+        ok: false;
+        reason: "project_not_found" | "source_not_ready" | "source_mismatch";
+      }
+    | {
+        ok: false;
+        reason: "duplicate";
+        repositoryId: string;
+        deleting: boolean;
+      }
+  > {
+    if ((input.provider === "local") !== (input.local !== undefined))
+      throw new Error(
+        "A local repository needs its folder, and only a local one.",
+      );
+    try {
+      return await transaction(async (client) => {
+        const existing = await client.query(
+          input.provider === "archive"
+            ? `SELECT id, lifecycle FROM app.repositories
+               WHERE project_id = $1 AND provider = 'archive' AND name_key = $2`
+            : `SELECT id, lifecycle FROM app.repositories
+               WHERE project_id = $1 AND provider = 'local' AND local_path_key = $2`,
+          [
+            input.projectId,
+            input.provider === "archive" ? input.nameKey : input.local!.pathKey,
+          ],
+        );
+        if (existing.rows[0])
+          return {
+            ok: false as const,
+            reason: "duplicate" as const,
+            repositoryId: existing.rows[0].id as string,
+            deleting: existing.rows[0].lifecycle === "deleting",
+          };
+        const repositoryId = randomUUID();
+        await client.query(
+          `INSERT INTO app.repositories
+             (id, project_id, provider, owner, name, owner_key, name_key, canonical_url,
+              storage_id, access_mode, local_path, local_path_key, local_mode, local_branch)
+           VALUES ($1, $2, $3, NULL, $4, NULL, $5, NULL, $6, 'anonymous', $7, $8, $9, $10)`,
+          [
+            repositoryId,
+            input.projectId,
+            input.provider,
+            input.name,
+            input.nameKey,
+            randomUUID(),
+            input.local?.path ?? null,
+            input.local?.pathKey ?? null,
+            input.local?.mode ?? null,
+            input.local?.branch ?? null,
+          ],
+        );
+        const attached = await attachSource(client, {
+          sourceId: input.sourceId,
+          projectId: input.projectId,
+          repositoryId,
+          kind: input.provider,
+          localPath: input.local?.path ?? null,
+        });
+        if (!attached.ok) {
+          // Undo the repository insert with the rest of the transaction.
+          throw new SourceRefusal(attached.reason);
+        }
+        await client.query(
+          "UPDATE app.repositories SET exclusion_patterns = $2 WHERE id = $1",
+          [repositoryId, attached.patterns],
+        );
+        const importId = randomUUID();
+        await client.query(
+          `INSERT INTO app.repository_imports
+             (id, repository_id, status, max_attempts, source_id, exclusion_patterns,
+              preview_digest)
+           VALUES ($1, $2, 'queued', $3, $4, $5, $6)`,
+          [
+            importId,
+            repositoryId,
+            input.maxAttempts,
+            input.sourceId,
+            attached.patterns,
+            attached.previewDigest,
+          ],
+        );
+        return { ok: true as const, repositoryId, importId };
+      });
+    } catch (error) {
+      if (error instanceof SourceRefusal)
+        return { ok: false, reason: error.reason };
+      if (errorCode(error) === "23503")
+        return { ok: false, reason: "project_not_found" };
+      if (errorCode(error) === "23505") {
+        // A concurrent request created the same repository first.
+        const row = await pool.query(
+          input.provider === "archive"
+            ? `SELECT id, lifecycle FROM app.repositories
+               WHERE project_id = $1 AND provider = 'archive' AND name_key = $2`
+            : `SELECT id, lifecycle FROM app.repositories
+               WHERE project_id = $1 AND provider = 'local' AND local_path_key = $2`,
+          [
+            input.projectId,
+            input.provider === "archive" ? input.nameKey : input.local!.pathKey,
+          ],
+        );
+        if (row.rows[0])
+          return {
+            ok: false,
+            reason: "duplicate",
+            repositoryId: row.rows[0].id,
+            deleting: row.rows[0].lifecycle === "deleting",
+          };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * ING-003: replaces a repository's exclusion patterns (already normalised by the caller).
+   * They apply to the next import requested; an import in flight keeps the ones it captured.
+   */
+  async function setExclusionPatterns(
+    repositoryId: string,
+    patterns: readonly string[],
+  ): Promise<"updated" | "not_found"> {
+    const result = await pool.query(
+      `UPDATE app.repositories SET exclusion_patterns = $2, updated_at = now()
+       WHERE id = $1 AND lifecycle = 'active'`,
+      [repositoryId, [...patterns]],
+    );
+    return result.rowCount === 1 ? "updated" : "not_found";
   }
 
   async function markEnqueued(importId: string) {
@@ -865,9 +1214,10 @@ export function createRepositoryStore(pool: pg.Pool) {
        FROM app.repositories r
        WHERE i.id = $1 AND i.status = 'queued' AND r.id = i.repository_id
          AND r.lifecycle = 'active'
-       RETURNING i.id, i.repository_id, i.attempt, i.max_attempts, r.owner, r.name,
+       RETURNING i.id, i.repository_id, i.attempt, i.max_attempts, i.source_id,
+         i.exclusion_patterns, i.preview_digest, r.provider, r.owner, r.name,
          r.canonical_url, r.storage_id, r.current_snapshot_id, r.access_mode,
-         r.connection_id`,
+         r.connection_id, r.local_path, r.local_mode, r.local_branch`,
       [importId, workerId],
     );
     const row = result.rows[0];
@@ -875,14 +1225,21 @@ export function createRepositoryStore(pool: pg.Pool) {
     let currentSnapshot: ClaimedImport["repository"]["currentSnapshot"] = null;
     if (row.current_snapshot_id) {
       const snapshot = await pool.query(
-        "SELECT id, commit_sha, rules_version FROM app.repository_snapshots WHERE id = $1",
+        `SELECT id, history, commit_sha, tree_sha, content_digest, exclusions_digest,
+           rules_version
+         FROM app.repository_snapshots WHERE id = $1`,
         [row.current_snapshot_id],
       );
-      if (snapshot.rows[0])
+      const current = snapshot.rows[0];
+      if (current)
         currentSnapshot = {
-          id: snapshot.rows[0].id,
-          commitSha: snapshot.rows[0].commit_sha,
-          rulesVersion: snapshot.rows[0].rules_version,
+          id: current.id,
+          history: current.history,
+          commitSha: current.commit_sha,
+          treeSha: current.tree_sha,
+          contentDigest: current.content_digest,
+          exclusionsDigest: current.exclusions_digest,
+          rulesVersion: current.rules_version,
         };
     }
     return {
@@ -890,11 +1247,23 @@ export function createRepositoryStore(pool: pg.Pool) {
       repositoryId: row.repository_id,
       attempt: row.attempt,
       maxAttempts: row.max_attempts,
+      sourceId: row.source_id,
+      exclusionPatterns: row.exclusion_patterns ?? [],
+      previewDigest: row.preview_digest,
       repository: {
+        provider: row.provider,
         owner: row.owner,
         name: row.name,
         canonicalUrl: row.canonical_url,
         storageId: row.storage_id,
+        local:
+          row.provider === "local"
+            ? {
+                path: row.local_path,
+                mode: row.local_mode,
+                branch: row.local_branch,
+              }
+            : null,
         access:
           row.access_mode === "connection"
             ? { mode: "connection", connectionId: row.connection_id }
@@ -981,17 +1350,24 @@ export function createRepositoryStore(pool: pg.Pool) {
   async function createStagingSnapshot(input: {
     repositoryId: string;
     importId: string;
-    commitSha: string;
-    refName: string;
+    /** Git-backed: the real commit and ref. Source-only: both null (no history). */
+    commitSha: string | null;
+    refName: string | null;
     rulesVersion: number;
     workerId: string;
+    history?: "git" | "none";
+    treeSha?: string | null;
+    contentDigest?: Buffer | null;
+    sourceSha256?: Buffer | null;
+    exclusionsDigest?: Buffer | null;
   }): Promise<string | null> {
     const id = randomUUID();
     // Review B-6: only the worker that owns the running import can stage a snapshot.
     const result = await pool.query(
       `INSERT INTO app.repository_snapshots
-         (id, repository_id, import_id, commit_sha, ref_name, rules_version, state)
-       SELECT $1, $2, $3, $4, $5, $6, 'staging'
+         (id, repository_id, import_id, commit_sha, ref_name, rules_version, state,
+          history, tree_sha, content_digest, source_sha256, exclusions_digest)
+       SELECT $1, $2, $3, $4, $5, $6, 'staging', $8, $9, $10, $11, $12
        WHERE EXISTS (SELECT 1 FROM app.repository_imports i
                      WHERE i.id = $3 AND i.repository_id = $2 AND i.worker_id = $7
                        AND i.status = 'running')`,
@@ -1003,6 +1379,11 @@ export function createRepositoryStore(pool: pg.Pool) {
         input.refName,
         input.rulesVersion,
         input.workerId,
+        input.history ?? "git",
+        input.treeSha ?? null,
+        input.contentDigest ?? null,
+        input.sourceSha256 ?? null,
+        input.exclusionsDigest ?? null,
       ],
     );
     return result.rowCount === 1 ? id : null;
@@ -1021,10 +1402,10 @@ export function createRepositoryStore(pool: pg.Pool) {
       const result = await pool.query(
         `INSERT INTO app.snapshot_files (snapshot_id, ordinal, path_bytes, path_sha256,
            display_path, path_utf8, object_type, object_sha, mode, size_bytes, included,
-           exclusion_reason, language)
+           exclusion_reason, language, content_sha256)
          SELECT $1, u.* FROM unnest($2::int[], $3::bytea[], $4::bytea[], $5::text[],
            $6::boolean[], $7::text[], $8::text[], $9::text[], $10::bigint[], $11::boolean[],
-           $12::text[], $13::text[]) AS u
+           $12::text[], $13::text[], $15::bytea[]) AS u
          WHERE EXISTS (SELECT 1 FROM app.repository_snapshots s
                        JOIN app.repository_imports i ON i.id = s.import_id
                        WHERE s.id = $1 AND s.state = 'staging' AND i.worker_id = $14
@@ -1044,6 +1425,7 @@ export function createRepositoryStore(pool: pg.Pool) {
           batch.map((file) => file.exclusionReason),
           batch.map((file) => file.language),
           fence.workerId,
+          batch.map((file) => file.contentSha256 ?? null),
         ],
       );
       if (result.rowCount !== batch.length) return false;
@@ -1056,18 +1438,31 @@ export function createRepositoryStore(pool: pg.Pool) {
     workerId: string;
     repositoryId: string;
     snapshotId: string;
-    refName: string;
-    commitSha: string;
+    /** Null for source-only snapshots: the repository keeps its default branch. */
+    refName: string | null;
+    commitSha: string | null;
     counts: {
       fileCount: number;
       includedCount: number;
       excludedCount: number;
       includedBytes: number;
     };
-  }): Promise<"published" | "cancelled" | "deleting" | "lost"> {
+    /** ING-003: bytes the snapshot's object store occupies (storage quota). */
+    storedBytes?: number | null;
+    previewChanged?: boolean | null;
+    /** T3-02: refuse to publish past this instance-wide quota (checked under its lock). */
+    maxStorageBytes?: number;
+  }): Promise<
+    "published" | "cancelled" | "deleting" | "lost" | "quota_exceeded"
+  > {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      // Taken first, before any row lock, so every quota check orders the same way.
+      if (input.maxStorageBytes !== undefined)
+        await client.query("SELECT pg_advisory_xact_lock($1)", [
+          STORAGE_QUOTA_LOCK,
+        ]);
       const repository = await client.query(
         "SELECT lifecycle FROM app.repositories WHERE id = $1 FOR UPDATE",
         [input.repositoryId],
@@ -1077,7 +1472,8 @@ export function createRepositoryStore(pool: pg.Pool) {
         [input.importId],
       );
       const importRow = current.rows[0];
-      let outcome: "published" | "cancelled" | "deleting" | "lost" =
+      let outcome:
+        "published" | "cancelled" | "deleting" | "lost" | "quota_exceeded" =
         "published";
       if (
         !importRow ||
@@ -1091,6 +1487,18 @@ export function createRepositoryStore(pool: pg.Pool) {
       )
         outcome = "deleting";
       else if (importRow.status === "cancel_requested") outcome = "cancelled";
+      else if (input.maxStorageBytes !== undefined) {
+        // Everything committed, without this import's own archive (released once it ends).
+        const usage = await client.query(
+          `SELECT (${STORAGE_USAGE_SQL}) AS used`,
+          [input.importId],
+        );
+        if (
+          Number(usage.rows[0]?.used ?? 0) + (input.storedBytes ?? 0) >
+          input.maxStorageBytes
+        )
+          outcome = "quota_exceeded";
+      }
       if (outcome !== "published") {
         await client.query("ROLLBACK");
         return outcome;
@@ -1102,7 +1510,8 @@ export function createRepositoryStore(pool: pg.Pool) {
       );
       const published = await client.query(
         `UPDATE app.repository_snapshots SET state = 'published', published_at = now(),
-           file_count = $3, included_count = $4, excluded_count = $5, included_bytes = $6
+           file_count = $3, included_count = $4, excluded_count = $5, included_bytes = $6,
+           stored_bytes = $7
          WHERE id = $1 AND repository_id = $2 AND state = 'staging'`,
         [
           input.snapshotId,
@@ -1111,6 +1520,7 @@ export function createRepositoryStore(pool: pg.Pool) {
           input.counts.includedCount,
           input.counts.excludedCount,
           input.counts.includedBytes,
+          input.storedBytes ?? null,
         ],
       );
       if (published.rowCount !== 1) {
@@ -1118,16 +1528,22 @@ export function createRepositoryStore(pool: pg.Pool) {
         return "lost";
       }
       await client.query(
-        `UPDATE app.repositories SET current_snapshot_id = $2, default_branch = $3,
-           updated_at = now() WHERE id = $1`,
+        `UPDATE app.repositories SET current_snapshot_id = $2,
+           default_branch = COALESCE($3, default_branch), updated_at = now() WHERE id = $1`,
         [input.repositoryId, input.snapshotId, input.refName],
       );
       await client.query(
         `UPDATE app.repository_imports SET status = 'succeeded', phase = 'done',
            progress_percent = 100, commit_sha = $2, snapshot_id = $3, unchanged = false,
+           preview_changed = $4,
            error_code = NULL, error_message = NULL, heartbeat_at = now(), finished_at = now()
          WHERE id = $1`,
-        [input.importId, input.commitSha, input.snapshotId],
+        [
+          input.importId,
+          input.commitSha,
+          input.snapshotId,
+          input.previewChanged ?? null,
+        ],
       );
       await client.query("COMMIT");
       return "published";
@@ -1184,14 +1600,23 @@ export function createRepositoryStore(pool: pg.Pool) {
   async function requeueImport(
     importId: string,
     workerId: string,
-    input: { code: string; message: string; consumeAttempt: boolean },
+    input: {
+      code: string;
+      message: string;
+      consumeAttempt: boolean;
+      /**
+       * T3-05: no job carries the import any more (a worker shutdown): enqueued_at is cleared
+       * so the caller, or failing that the next maintenance pass, sends one at once.
+       */
+      awaitingSend?: boolean;
+    },
   ): Promise<"requeued" | "cancelled" | "lost"> {
     const result = await pool.query(
       `UPDATE app.repository_imports SET status = 'queued', phase = 'queued',
          worker_id = NULL, heartbeat_at = NULL, started_at = NULL, progress_percent = 0,
          received_bytes = 0, files_discovered = 0, error_code = $3, error_message = $4,
          attempt = CASE WHEN $5::boolean THEN attempt ELSE GREATEST(attempt - 1, 0) END,
-         enqueued_at = now()
+         enqueued_at = CASE WHEN $6::boolean THEN NULL ELSE now() END
        WHERE id = $1 AND worker_id = $2 AND status = 'running'`,
       [
         importId,
@@ -1199,6 +1624,7 @@ export function createRepositoryStore(pool: pg.Pool) {
         input.code,
         input.message.slice(0, 500),
         input.consumeAttempt,
+        input.awaitingSend === true,
       ],
     );
     if (result.rowCount === 1) return "requeued";
@@ -1309,7 +1735,8 @@ export function createRepositoryStore(pool: pg.Pool) {
     const result = await pool.query(
       `SELECT i.id FROM app.repository_imports i JOIN app.repositories r ON r.id = i.repository_id
        WHERE i.status = 'queued' AND r.lifecycle = 'active'
-         AND (i.enqueued_at IS NULL AND i.requested_at < now() - interval '15 seconds'
+         AND (i.enqueued_at IS NULL
+                AND (i.requested_at < now() - interval '15 seconds' OR i.error_code = 'worker_lost')
               OR i.enqueued_at < now() - ($1::double precision * interval '1 millisecond'))
        ORDER BY i.requested_at LIMIT $2`,
       [resendAfterMs, limit],
@@ -1456,6 +1883,17 @@ export function createRepositoryStore(pool: pg.Pool) {
   }
 
   /** Which of the given import ids exist in this database (any status). */
+  /** ING-003 (T3-01): the repository's uploaded archives, attached or consumed by its imports. */
+  async function listArchiveSourceIds(repositoryId: string): Promise<string[]> {
+    const result = await pool.query(
+      `SELECT id FROM app.import_sources WHERE kind = 'archive' AND (repository_id = $1
+         OR id IN (SELECT source_id FROM app.repository_imports
+                   WHERE repository_id = $1 AND source_id IS NOT NULL))`,
+      [repositoryId],
+    );
+    return result.rows.map((row) => row.id as string);
+  }
+
   async function listImportIds(repositoryId: string): Promise<string[]> {
     const result = await pool.query(
       "SELECT id FROM app.repository_imports WHERE repository_id = $1",
@@ -1527,7 +1965,7 @@ export function createRepositoryStore(pool: pg.Pool) {
   } | null> {
     const result = await pool.query(
       `SELECT owner, name, access_mode, connection_id FROM app.repositories
-       WHERE id = $1 AND lifecycle = 'active'`,
+       WHERE id = $1 AND lifecycle = 'active' AND provider = 'github'`,
       [repositoryId],
     );
     const row = result.rows[0];
@@ -1590,6 +2028,8 @@ export function createRepositoryStore(pool: pg.Pool) {
   return {
     getRebindTarget,
     rebindRepository,
+    createSourceRepositoryWithImport,
+    setExclusionPatterns,
     listProjects,
     createProject,
     deleteProject,
@@ -1627,6 +2067,7 @@ export function createRepositoryStore(pool: pg.Pool) {
     existingStorageIds,
     existingImportIds,
     listImportIds,
+    listArchiveSourceIds,
     existingSnapshotIds,
     getInstallationId,
     getStorageIdentity,
