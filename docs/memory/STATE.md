@@ -1,19 +1,20 @@
 # State
 
-**ING-003 (Phase 06) ZIP and local project import: publication approved; final checks done, publication in progress (24 December 2026).**
+**ING-003 (Phase 06) ZIP and local project import: complete and published (24 December 2026). Phase 06 is complete.**
 
 | | |
 |---|---|
-| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
-| Remediation report | [`ING-003-remediation.md`](../reports/ING-003-remediation.md), section 10 (changes, focused review, results, matrix) |
-| Review report | [`ING-003-review.md`](../reports/ING-003-review.md), section 9 (status of each finding) |
+| Pull request | [#13](https://github.com/Vruxak21/engineering-intelligence/pull/13), squash-merged |
+| Implementation / merge | `5c97ccc` / `c636788` (trees identical) |
+| Report | [`ING-003-remediation.md`](../reports/ING-003-remediation.md), sections 10 and 11 |
 
-- **Fixed:** the five blockers (ZIP-1, ZIP-2, LOC-1, API-1, UI-1) and every other finding the owner approved, plus eight gaps found by the focused review of the corrections.
-- **Final review:** the eight later fixes were reviewed independently, with no blocker, and the worker's shutdown branch has a direct test (section 10.7).
-- **Results:** unit 799, UI 102, formal 9, Playwright 21, integration harness 131/131, real-stack E2E with a 1 GiB upload, Linux arm64 unit suites 794; scans show known items only.
-- **Accepted limitations:** Next.js upload memory (about 108 MiB) and no quota pre-check for private GitHub imports. Linux is verified by unit suites only. Open items are in `tasks/BACKLOG.md` (ING3-*).
-- **Next:** publish by `docs/technical/GIT_WORKFLOW.md`. Applying the migration to the development database and Phase 07 (IDX-001) need separate approval.
-- **Still outstanding from ING-002:** run `pnpm db:migrate:deploy`, unlock once, delete `~/.revfolio-live/token` and revoke the live-check token.
+- **Verified on a fresh remote clone:** frozen install from an empty store, build, quality checks, unit 799, UI 102, formal 9, Playwright 21, integration harness 131/131.
+- **Accepted limitations and open items:** `tasks/BACKLOG.md` (ING3-*). Linux is verified by unit suites only.
+- **Owner actions:**
+  - run `pnpm db:migrate:deploy` on the development database (it applies any outstanding ING-002 migration and the ING-003 one), then restart the API, worker and web app;
+  - unlock once;
+  - delete `~/.revfolio-live/token` and revoke the live-check token.
+- **Next:** Phase 07 (IDX-001) needs separate planning approval. Do not start it.
 
 ### Previous checkpoint (ING-003 formal review)
 
