@@ -1,7 +1,7 @@
 # ING-003 remediation of testing findings T3-01 to T3-14
 
 **Date:** 22 December 2026.
-**Branch:** `feat/ing-003-zip-local-import`, from `main` at `34b66c9`. The branch is uncommitted, and nothing has been committed, pushed or merged.
+**Branch:** `feat/ing-003-zip-local-import`, from `main` at `34b66c9`. Published on 24 December 2026; see section 11.
 **Approval:** the owner approved remediation of the confirmed findings in [`ING-003-testing.md`](ING-003-testing.md) (22 December 2026):
 - the priority findings T3-01 to T3-05;
 - T3-06 to T3-11 and T3-13;
@@ -300,3 +300,18 @@ The owner approved publication subject to an independent review of the eight fix
 - **Acceptance criteria and blockers:** every criterion in sections 9 and 10.4 is passed; all five publication blockers are fixed.
 - **Incident, repaired:** the reviewer's scratch copy shared the checkout's `node_modules` through links, and `pnpm` relinked 491 packages into it. Sources and lockfile were unaffected. The dependencies were reinstalled with `pnpm install --frozen-lockfile`, and the checks below ran afterwards.
 - **Checks after that:** typecheck, lint, format, build, setup check and `git diff --check` exit 0; unit 799 passed, 5 skipped; UI 102; formal 9. No production code changed after section 10.3, so its integration, E2E, Playwright and Linux results stand.
+
+## 11. Publication (24 December 2026)
+
+| Item | Value |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import` |
+| Implementation commit | `5c97ccc` |
+| Pull request | [#13](https://github.com/Vruxak21/engineering-intelligence/pull/13), squash-merged with `--match-head-commit` |
+| Merge commit | `c636788`; its tree is identical to the implementation commit's |
+| Protections | `main` unprotected; squash merge allowed; no hosted workflow active |
+| Secret scan of the staged diff | 1 known false positive (`ING003_E2E_SECRETS_FILE`) |
+| Fresh remote clone (head `5c97ccc`) | Frozen install from an empty store, build, typecheck, lint, format, setup and audit pass; unit 799 passed, 5 skipped; UI 102; formal 9; Playwright 21 passed, 3 skipped; integration 131/131; tree clean |
+| Synchronization | Local `main` fast-forwarded to `origin/main` at `c636788` |
+
+The migration was not applied to the development database; that is the owner's action.

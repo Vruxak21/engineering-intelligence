@@ -1,6 +1,6 @@
 # ADR 0009 — ING-003 ZIP and local project import
 
-Status: accepted (plan approved 21 December 2026 with owner decisions Q1–Q15 and six required security corrections). Implemented on `feat/ing-003-zip-local-import`, uncommitted. Formal testing, code review and remediation of the review findings are done; publication was approved on 24 December 2026. The migration has been applied only to isolated test databases.
+Status: accepted (plan approved 21 December 2026 with owner decisions Q1–Q15 and six required security corrections). Formal testing, code review and remediation of the review findings are done; published on 24 December 2026 in PR [#13](https://github.com/Vruxak21/engineering-intelligence/pull/13). The migration has been applied only to isolated test databases.
 
 ## Context
 
