@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ExclusionMatcher } from "./exclusion-patterns.ts";
 
 /**
  * File discovery over `git ls-tree -r -z --full-tree -l <commit>` output.
@@ -16,6 +17,8 @@ export const MAX_DISPLAY_PATH_LENGTH = 1024;
 export const MAX_SAFE_PATH_BYTES = 4096;
 /** Hard cap on a stored path, protecting the database from pathological trees. */
 export const MAX_STORED_PATH_BYTES = 32768;
+/** ING-003: deepest archive or folder path that can be included. */
+export const MAX_SOURCE_DEPTH = 64;
 
 export type TreeEntryMode = "100644" | "100755" | "120000" | "160000";
 export type TreeObjectType = "blob" | "commit";
@@ -41,6 +44,14 @@ export const EXCLUSION_REASONS = [
   "too_large",
   "lfs_pointer",
   "binary_content",
+  // ING-003: reasons used by archive and local-folder imports (and user patterns).
+  "user_excluded",
+  "vcs_metadata",
+  "special_file",
+  "encrypted",
+  "unsupported_compression",
+  "unreadable",
+  "outside_root",
 ] as const;
 
 export type ExclusionReason = (typeof EXCLUSION_REASONS)[number];
@@ -172,6 +183,42 @@ export class TooManyEntriesError extends Error {
 }
 
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+/** Keeps a leading U+FEFF, which the default decoder drops: two names would then look alike. */
+const exactUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** A path exactly as named, for storage and comparison; null when it is not valid UTF-8. */
+export function exactPathText(pathBytes: Buffer): string | null {
+  try {
+    return exactUtf8.decode(pathBytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The name that classification rules read: the decoded path, never its display form
+ * (review ZIP-2: display escaping adds backslashes, which made ordinary names with emoji
+ * modifiers or joiners look unsafe). As before ING-003 a leading U+FEFF is ignored, so it
+ * cannot hide a sensitive name. Null when the path is not valid UTF-8.
+ */
+function ruleText(pathBytes: Buffer): string | null {
+  try {
+    return strictUtf8.decode(pathBytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Cuts text to at most `maxLength` UTF-16 units without splitting a surrogate pair (review
+ * ZIP-3): PostgreSQL refuses a lone surrogate in JSON, and it is stored as U+FFFD in text.
+ */
+export function truncateText(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
+  const last = text.charCodeAt(maxLength - 1);
+  const splitsPair = last >= 0xd800 && last <= 0xdbff;
+  return text.slice(0, splitsPair ? maxLength - 1 : maxLength);
+}
 
 /**
  * Decodes a path for display. Invalid UTF-8 bytes are escaped as \xNN and a literal
@@ -188,14 +235,14 @@ export function decodeTreePath(
 } {
   let decoded: string | undefined;
   try {
-    decoded = strictUtf8.decode(pathBytes);
+    decoded = exactUtf8.decode(pathBytes);
   } catch {
     decoded = undefined;
   }
   if (decoded !== undefined)
     // Backslashes are doubled in every display path so that a valid path containing the
     // literal text "\xff" can never display the same as a path with a raw 0xff byte.
-    return { utf8: true, text: decoded.replaceAll("\\", "\\\\") };
+    return { utf8: true, text: escapeDisplayCharacters(decoded) };
   // Parts are joined once: appending per byte builds one string node per byte, which
   // multiplied path memory 30-50 times (follow-up review of A-4).
   const parts: string[] = [];
@@ -208,14 +255,34 @@ export function decodeTreePath(
       part = `\\x${pathBytes[index]!.toString(16).padStart(2, "0")}`;
       index += 1;
     } else {
-      const chunk = strictUtf8.decode(pathBytes.subarray(index, index + size));
-      part = chunk === "\\" ? "\\\\" : chunk;
+      const chunk = exactUtf8.decode(pathBytes.subarray(index, index + size));
+      part = escapeDisplayCharacters(chunk);
       index += size;
     }
     parts.push(part);
     length += part.length;
   }
   return { utf8: false, text: parts.join("") };
+}
+
+/**
+ * ING-003 (D01): characters that are valid UTF-8 but can make a name display as something
+ * else: C0/C1 controls, DEL, bidirectional controls (for example U+202E RIGHT-TO-LEFT
+ * OVERRIDE), zero-width and other invisible format characters. They are shown as
+ * `\u{XXXX}`. Backslashes are doubled first, so an escape can never be confused with a
+ * name that literally contains the text of one.
+ */
+const DISPLAY_UNSAFE =
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb]/gu;
+
+export function escapeDisplayCharacters(text: string): string {
+  return text
+    .replaceAll("\\", "\\\\")
+    .replace(
+      DISPLAY_UNSAFE,
+      (character) =>
+        `\\u{${character.codePointAt(0)!.toString(16).padStart(4, "0")}}`,
+    );
 }
 
 function utf8SequenceLength(bytes: Buffer, index: number) {
@@ -237,7 +304,7 @@ function utf8SequenceLength(bytes: Buffer, index: number) {
 
 function truncateDisplay(text: string) {
   return text.length > MAX_DISPLAY_PATH_LENGTH
-    ? `${text.slice(0, MAX_DISPLAY_PATH_LENGTH - 1)}…`
+    ? `${truncateText(text, MAX_DISPLAY_PATH_LENGTH - 1)}…`
     : text;
 }
 
@@ -377,10 +444,12 @@ export function languageForPath(path: string): string | null {
   return LANGUAGE_BY_EXTENSION[extensionOf(name)] ?? null;
 }
 
-function isUnsafePath(path: string, pathBytes: Buffer) {
+function isUnsafePath(path: string, pathBytes: Buffer, gitIsUnsafe = true) {
   if (pathBytes.length > MAX_SAFE_PATH_BYTES) return true;
 
-  if (/[\x00-\x1f\x7f]/.test(path)) return true;
+  // Raw bytes, not the display text: display escaping (D01) removes control characters
+  // from the text, and classification must not depend on how a name is displayed.
+  if (pathBytes.some((byte) => byte < 0x20 || byte === 0x7f)) return true;
   if (path.startsWith("/") || path.includes("\\")) return true;
   return path
     .split("/")
@@ -389,8 +458,37 @@ function isUnsafePath(path: string, pathBytes: Buffer) {
         component === "" ||
         component === "." ||
         component === ".." ||
-        component.toLowerCase() === ".git",
+        (gitIsUnsafe && component.toLowerCase() === ".git"),
     );
+}
+
+/**
+ * ING-003: code points HFS+ ignores in names, which Git's own `.git` check strips too
+ * (fsck `hasDotgit`): a name such as ".g\u200cit" is ".git" on macOS.
+ */
+const HFS_IGNORABLE = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
+
+/**
+ * True for a component Git would treat as its own directory on some filesystem: ".git"
+ * in any letter case, with HFS-ignorable code points, NTFS trailing dots or spaces, an
+ * NTFS stream suffix (".git::$INDEX_ALLOCATION") or the 8.3 short name "git~1". Such a
+ * name never enters a source snapshot's tree.
+ */
+export function isGitMetadataComponent(component: string) {
+  const folded = component
+    .replace(HFS_IGNORABLE, "")
+    .toLowerCase()
+    .replace(/:.*$/u, "")
+    .replace(/[ .]+$/u, "");
+  return (
+    folded === ".git" ||
+    folded === "git~1" ||
+    component.toLowerCase() === ".git"
+  );
+}
+
+function isGitMetadataPath(path: string) {
+  return path.split("/").some(isGitMetadataComponent);
 }
 
 function isSensitive(name: string) {
@@ -410,6 +508,8 @@ function isSensitive(name: string) {
 export function classifyByMetadata(
   entry: TreeEntry,
   maxFileBytes: number,
+  /** ING-003: add-only user patterns; a match excludes an otherwise included entry. */
+  matcher?: ExclusionMatcher,
 ): {
   /** The display text only (at most {@link MAX_DISPLAY_PATH_LENGTH} characters). */
   decoded: { utf8: boolean; text: string };
@@ -422,12 +522,15 @@ export function classifyByMetadata(
   // decoded. The result keeps no full-length string: discovery holds one of these per
   // entry until the whole tree is classified (follow-up review of A-4).
   const decoded = decodeTreePath(entry.pathBytes, MAX_DISPLAY_PATH_LENGTH);
-  const reason = metadataReason(entry, decoded, maxFileBytes);
+  const raw = ruleText(entry.pathBytes);
+  let reason = metadataReason(entry, raw, maxFileBytes);
+  if (reason === null && raw !== null && matcher?.matches(raw))
+    reason = "user_excluded";
   return {
     decoded: { utf8: decoded.utf8, text: compactDisplay(decoded.text) },
     reason,
     needsSniff: reason === null,
-    language: decoded.utf8 ? languageForPath(decoded.text) : null,
+    language: raw === null ? null : languageForPath(raw),
   };
 }
 
@@ -442,14 +545,14 @@ function compactDisplay(text: string) {
 
 function metadataReason(
   entry: TreeEntry,
-  decoded: { utf8: boolean; text: string },
+  /** The real name (see {@link ruleText}), never the display text. */
+  raw: string | null,
   maxFileBytes: number,
 ): ExclusionReason | null {
-  if (!decoded.utf8 || isUnsafePath(decoded.text, entry.pathBytes))
-    return "invalid_path";
+  if (raw === null || isUnsafePath(raw, entry.pathBytes)) return "invalid_path";
   if (entry.mode === "160000") return "submodule";
   if (entry.mode === "120000") return "symlink";
-  const components = decoded.text.split("/");
+  const components = raw.split("/");
   const name = components[components.length - 1]!.toLowerCase();
   if (isSensitive(name)) return "sensitive";
   if (
@@ -466,6 +569,80 @@ function metadataReason(
   if (BINARY_EXTENSIONS.has(extensionOf(name))) return "binary_extension";
   if ((entry.sizeBytes ?? 0) > maxFileBytes) return "too_large";
   return null;
+}
+
+/** ING-003: what an archive entry or a walked folder entry is. */
+export type SourceEntryKind = "file" | "symlink" | "special";
+
+export type SourceEntry = {
+  pathBytes: Buffer;
+  kind: SourceEntryKind;
+  /** Bytes of a regular file; null for symlinks and special files. */
+  sizeBytes: number | null;
+  /**
+   * A reason the source layer already established (an encrypted or unsupported archive
+   * entry, an unreadable file, a mount point outside the root).
+   */
+  sourceReason?: ExclusionReason | null;
+};
+
+/**
+ * ING-003: metadata rules for archive and folder entries. Protected reasons come first and
+ * user patterns can only add exclusions: nothing re-includes an invalid, VCS, link, special,
+ * unreadable or sensitive entry. Unlike Git imports, a `.git` component means VCS metadata
+ * (never interpreted), not an invalid path.
+ */
+export function classifySourceEntry(
+  entry: SourceEntry,
+  maxFileBytes: number,
+  matcher?: ExclusionMatcher,
+): {
+  decoded: { utf8: boolean; text: string };
+  reason: ExclusionReason | null;
+  language: string | null;
+} {
+  const decoded = decodeTreePath(entry.pathBytes, MAX_DISPLAY_PATH_LENGTH);
+  const display = { utf8: decoded.utf8, text: compactDisplay(decoded.text) };
+  const raw = ruleText(entry.pathBytes);
+  const result = (reason: ExclusionReason | null) => ({
+    decoded: display,
+    reason,
+    language: reason === null && raw !== null ? languageForPath(raw) : null,
+  });
+  if (
+    raw === null ||
+    isUnsafePath(raw, entry.pathBytes, false) ||
+    raw.split("/").length > MAX_SOURCE_DEPTH
+  )
+    return result("invalid_path");
+  if (isGitMetadataPath(raw)) return result("vcs_metadata");
+  if (entry.kind === "symlink") return result("symlink");
+  if (entry.kind === "special") return result("special_file");
+  if (entry.sourceReason) return result(entry.sourceReason);
+  const components = raw.split("/");
+  const name = components[components.length - 1]!.toLowerCase();
+  if (isSensitive(name)) return result("sensitive");
+  if (matcher && matcher.matches(raw)) return result("user_excluded");
+  if (
+    components
+      .slice(0, -1)
+      .some((component) => VENDORED_DIRECTORIES.has(component.toLowerCase()))
+  )
+    return result("vendored_or_generated");
+  if (
+    LOCKFILES.has(name) ||
+    MINIFIED_SUFFIXES.some((suffix) => name.endsWith(suffix))
+  )
+    return result("lockfile_or_minified");
+  if (BINARY_EXTENSIONS.has(extensionOf(name)))
+    return result("binary_extension");
+  if ((entry.sizeBytes ?? 0) > maxFileBytes) return result("too_large");
+  return result(null);
+}
+
+/** ING-003: true for directory names a folder walk prunes without listing (rule 5). */
+export function isVendoredDirectoryName(name: string) {
+  return VENDORED_DIRECTORIES.has(name.toLowerCase());
 }
 
 const LFS_POINTER_PREFIX = Buffer.from(

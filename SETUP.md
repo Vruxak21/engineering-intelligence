@@ -124,6 +124,7 @@ Imported clones live under `EI_DATA_DIR/repositories`. That directory is bound t
 - If the marker is missing on non-empty storage, belongs to another database, or cannot be read, the worker logs `storage_ownership` with `state: "unverified"` and a reason, and runs no destructive storage step. Imports fail with `storage_unverified`, deletions wait and retry, and maintenance removes nothing on disk.
 - A version 1 marker (written before the review remediation) reports the reason `marker_outdated`. It is never upgraded automatically; rewrite it with the procedure below.
 - Maintenance never deletes a directory that this database does not reference: unknown storage, unknown snapshots, or temporary clones of unknown imports. It counts them as `unreferenced` in its `maintenance` log line. Inspect them yourself; remove one only if you know no other database uses it.
+- Published snapshots are read-only (directories `0500`, files `0400`), so a plain `rm -rf` of a data directory fails with "Permission denied". When you have decided to remove one by hand, restore write permission first: `chmod -R u+w <directory>`.
 - To fix an `unverified` state, first decide whether this data directory really belongs to this database. Pointing a new or restored database at an old data directory (or the reverse) is the case the marker exists to stop.
   - If the directory is not this database's, point `EI_DATA_DIR` at the right directory, or at a new empty one.
   - If it is (for example, after restoring the same database), stop the worker. Connect as the application role (`DATABASE_URL`) and run:
@@ -202,5 +203,51 @@ Imported clones live under `EI_DATA_DIR/repositories`. That directory is bound t
 - **Port takeover.** While the web app is stopped, another program can bind its port and run a page at Revfolio's address. Stop the API with the web app; on a shared machine, use an uncommon `WEB_PORT`.
 - **Unlock limit.** The failed-attempt limit is per API process and resets on restart. It never blocks the correct key.
 - **Token revocation.** Revfolio does not revoke tokens on GitHub. Revoke them yourself when you disconnect.
+
+### ZIP archives and local folders (ING-003)
+
+**Apply the migration** (after owner approval for the development database): `pnpm db:migrate:deploy` applies `20261220120000_ing_003_local_sources`. Restart the API and the worker afterwards. The worker creates `repositories/uploads/` in the verified storage directory.
+
+**ZIP archives.**
+
+- On **Repositories**, choose **ZIP**, then select a `.zip` file. Revfolio uploads it, checks it without extracting anything, and shows what will be imported and what will be excluded.
+- Add exclusion patterns if needed, apply them (the preview is computed again), name the repository, and import.
+- The snapshot has no Git history.
+- To update the repository later, open it, choose **Re-import**, and upload the new archive.
+
+**Uploaded archives are kept until their import finishes.** An archive is a full copy of your code, including any secrets in it. It is stored unencrypted with owner-only permissions in `<storage>/repositories/uploads/` until:
+
+- its import finishes, fails or is cancelled;
+- it is rejected;
+- its repository is deleted, or the source is abandoned through the API (`DELETE /api/sources/:id`; the UI has no button for this yet); or
+- it expires unused after 24 hours (`IMPORT_UPLOAD_TTL_MS`).
+
+It is deleted as soon as one of these happens (an expired archive at the worker's next maintenance pass). Keep the storage folder on an encrypted disk, and leave `repositories/uploads/` out of backups.
+
+An upload that stops sending for a minute, or takes longer than 30 minutes, is stopped and must be started again (`IMPORT_UPLOAD_IDLE_TIMEOUT_MS`, `IMPORT_UPLOAD_TOTAL_TIMEOUT_MS`). The web server reads the total as well, so restart both the API and the web app after changing it.
+
+**Local folders (off by default).**
+
+1. Add the folders Revfolio may read to `.env`, as absolute paths separated by `:`: `IMPORT_LOCAL_ROOTS=/Users/me/code:/Users/me/work`. Revfolio never reads outside them, never follows symbolic links, and never changes your files. Its own storage and `.local` folders are always refused, with everything inside them. A root that is `/`, or that is or contains a home directory, is ignored: list a folder such as `/Users/me/code`, not `/Users/me`. The worker logs ignored roots as `refused_roots`.
+2. Restart the API and the worker. The worker log shows `local_sources` with whether local import is supported here, and whether Git-backed import passed its safety check.
+3. On **Repositories**, choose **Local**, browse to a folder and choose **Preview folder**.
+   - **Git-backed** imports the latest commit of a branch, with its real commit id. Uncommitted changes are not included.
+   - **Files only** imports the folder as it is now, without history.
+4. Git-backed import is offered only when the folder's `.git` is a plain directory with no links, alternates or command-running configuration (hooks, fsmonitor, filters, helpers), and only when the start-up safety check passed. Otherwise use Files only.
+5. If files change while Revfolio reads them, the import retries automatically.
+
+**Limits** (all optional, in `.env`):
+
+| Variable                         | Default                | Meaning                                                |
+| -------------------------------- | ---------------------- | ------------------------------------------------------ |
+| `IMPORT_MAX_UPLOAD_BYTES`        | 1 GiB (at most 8 GiB)  | Largest archive accepted.                              |
+| `IMPORT_MAX_EXPANDED_BYTES`      | 4 GiB (at most 32 GiB) | Largest total expanded size of an archive or folder.   |
+| `IMPORT_MAX_STORAGE_BYTES`       | 50 GiB                 | Uploads plus stored snapshots.                         |
+| `IMPORT_MAX_ARCHIVE_RATIO`       | 200                    | Largest compression ratio per entry (from 1 MiB).      |
+| `IMPORT_UPLOAD_TTL_MS`           | 86400000               | How long an unused upload is kept.                     |
+| `IMPORT_INSPECT_TIMEOUT_MS`      | 120000                 | Longest preview inspection.                            |
+| `IMPORT_UPLOAD_IDLE_TIMEOUT_MS`  | 60000 (5 s to 10 min)  | An upload that sends nothing for this long is stopped. |
+| `IMPORT_UPLOAD_TOTAL_TIMEOUT_MS` | 1800000 (1 min to 6 h) | Longest time one upload may take.                      |
+| `IMPORT_LOCAL_ROOTS`             | empty (off)            | Folders Revfolio may read.                             |
 
 The GitHub Actions workflow is stored as `.github/workflows/quality.yml.disabled`. After the owner verifies free runner eligibility and approves activation, rename it to `quality.yml`. Its push and pull request triggers then take effect on GitHub. Local quality commands use the same tools.

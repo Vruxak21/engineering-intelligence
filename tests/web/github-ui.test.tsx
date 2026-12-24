@@ -861,19 +861,27 @@ describe("Repository source radio group", () => {
     expect(publicRadio).toHaveAttribute("tabindex", "-1");
     expect(privateRadio).toHaveFocus();
 
+    // ING-003: four sources (Public, Private, ZIP, Local), wrapping at both ends.
+    const zipRadio = within(group).getByRole("radio", { name: "ZIP" });
+    const localRadio = within(group).getByRole("radio", { name: "Local" });
     fireEvent.keyDown(privateRadio, { key: "ArrowDown" });
+    expect(zipRadio).toHaveAttribute("aria-checked", "true");
+    expect(zipRadio).toHaveFocus();
+    fireEvent.keyDown(zipRadio, { key: "ArrowRight" });
+    expect(localRadio).toHaveAttribute("aria-checked", "true");
+    fireEvent.keyDown(localRadio, { key: "ArrowDown" });
     expect(publicRadio).toHaveAttribute("aria-checked", "true");
     expect(publicRadio).toHaveFocus();
 
     fireEvent.keyDown(publicRadio, { key: "ArrowLeft" });
-    expect(privateRadio).toHaveAttribute("aria-checked", "true");
-    fireEvent.keyDown(privateRadio, { key: "ArrowUp" });
-    expect(publicRadio).toHaveAttribute("aria-checked", "true");
+    expect(localRadio).toHaveAttribute("aria-checked", "true");
+    fireEvent.keyDown(localRadio, { key: "ArrowUp" });
+    expect(zipRadio).toHaveAttribute("aria-checked", "true");
 
-    fireEvent.keyDown(publicRadio, { key: "End" });
-    expect(privateRadio).toHaveAttribute("aria-checked", "true");
-    expect(privateRadio).toHaveFocus();
-    fireEvent.keyDown(privateRadio, { key: "Home" });
+    fireEvent.keyDown(zipRadio, { key: "End" });
+    expect(localRadio).toHaveAttribute("aria-checked", "true");
+    expect(localRadio).toHaveFocus();
+    fireEvent.keyDown(localRadio, { key: "Home" });
     expect(publicRadio).toHaveAttribute("aria-checked", "true");
     expect(publicRadio).toHaveFocus();
     await screen.findByLabelText("GitHub repository URL");

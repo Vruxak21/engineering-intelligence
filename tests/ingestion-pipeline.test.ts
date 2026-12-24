@@ -334,7 +334,7 @@ beforeAll(async () => {
       maxFileBytes: 1024 * 1024,
     },
     remoteUrlFor: (repository) => {
-      const remote = remotes.get(repository.canonicalUrl);
+      const remote = remotes.get(repository.canonicalUrl ?? "");
       if (!remote) throw new Error("No fixture remote");
       return remote;
     },
@@ -809,6 +809,16 @@ describe("ING-001 pipeline (PostgreSQL, pg-boss, patched Git)", () => {
       await new Promise((done) => setTimeout(done, STALE_MS + 500));
       const orphanAtMaintenance = processesFor(repository.importId).length > 0;
       measurements.orphanGitAliveAtMaintenance = orphanAtMaintenance;
+      // The suites share one database, so maintenance may also requeue imports that other
+      // files left running. Only this import's own row is asserted below; the others are
+      // printed if that fails.
+      const running = await pool.query(
+        `SELECT i.id, i.attempt, i.error_code, i.worker_id,
+           round(extract(epoch FROM now() - COALESCE(i.heartbeat_at, i.started_at, i.requested_at))) AS idle_s,
+           r.canonical_url, r.provider
+         FROM app.repository_imports i JOIN app.repositories r ON r.id = i.repository_id
+         WHERE i.status = 'running'`,
+      );
 
       const report = await runRepositoryMaintenance(
         {
@@ -824,7 +834,24 @@ describe("ING-001 pipeline (PostgreSQL, pg-boss, patched Git)", () => {
           quietMs: 0,
         },
       );
-      expect(report.reconciled.requeued).toBe(1);
+      const recovered = await pool.query(
+        `SELECT status, attempt, worker_id FROM app.repository_imports WHERE id = $1`,
+        [repository.importId],
+      );
+      expect(
+        recovered.rows[0],
+        JSON.stringify({
+          crashed: repository.importId,
+          reconciled: report.reconciled,
+          running: running.rows,
+          outcomes: [...outcomes],
+        }),
+      ).toEqual({
+        status: "queued",
+        attempt: 1,
+        worker_id: null,
+      });
+      expect(report.reconciled.requeued).toBeGreaterThanOrEqual(1);
       expect(report.storage).toBe("verified");
       // The guard stopped the orphaned Git before the directory was removed.
       expect(processesFor(repository.importId)).toEqual([]);

@@ -35,6 +35,12 @@ import {
 } from "@/components/repositories/repository-status";
 import { AccessBadges, RebindPanel } from "@/components/github/private-import";
 import {
+  PatternEditor,
+  repositoryDisplayName,
+  SourceBadges,
+  ZipImportPanel,
+} from "@/components/repositories/source-import";
+import {
   LiveAnnouncer,
   usePolling,
   useStatusAnnouncement,
@@ -50,6 +56,7 @@ import {
   type ImportSummary,
   type Repository,
   type SnapshotFile,
+  type SnapshotSummary,
 } from "@/lib/repository-client";
 
 const IMPORT_STATUS_LABELS: Record<ImportSummary["status"], string> = {
@@ -64,6 +71,14 @@ const IMPORT_STATUS_LABELS: Record<ImportSummary["status"], string> = {
 function errorMessage(error: unknown) {
   if (error instanceof RepositoryRequestError) return error.message;
   return "The request could not be completed.";
+}
+
+function snapshotDescription(snapshot: SnapshotSummary | null) {
+  if (!snapshot) return "No snapshot has been published yet.";
+  const published = formatDate(snapshot.publishedAt);
+  if (snapshot.history === "none" || !snapshot.commitSha)
+    return `Source snapshot without Git history, published ${published}.`;
+  return `Snapshot of ${snapshot.refName ?? "the selected branch"} at ${snapshot.commitSha.slice(0, 12)}, published ${published}.`;
 }
 
 function formatDate(value: string | null) {
@@ -85,6 +100,7 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [reimportOpen, setReimportOpen] = React.useState(false);
 
   // Shown while polling fails after the page has loaded (review C-3).
   const [pollError, setPollError] = React.useState<string | null>(null);
@@ -204,7 +220,7 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
       </p>
     );
 
-  const fullName = `${repository.owner}/${repository.name}`;
+  const fullName = repositoryDisplayName(repository);
   const snapshot = repository.currentSnapshot;
 
   return (
@@ -219,6 +235,7 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
             {fullName}
           </h1>
           <RepositoryStatusBadge status={repository.status} />
+          <SourceBadges repository={repository} />
           <AccessBadges repository={repository} />
           {repository.archived ? (
             <Badge variant="warning">Archived</Badge>
@@ -229,15 +246,25 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
             {repository.description}
           </p>
         ) : null}
-        <a
-          href={repository.webUrl}
-          target="_blank"
-          rel="noopener noreferrer nofollow"
-          className="inline-flex items-center gap-1 text-[13px] font-medium text-primary-text hover:underline"
-        >
-          View on GitHub <ExternalLink className="h-3 w-3" aria-hidden="true" />
-          <span className="sr-only">(opens in a new tab)</span>
-        </a>
+        {repository.provider === "github" && repository.webUrl ? (
+          <a
+            href={repository.webUrl}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="inline-flex items-center gap-1 text-[13px] font-medium text-primary-text hover:underline"
+          >
+            View on GitHub{" "}
+            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            <span className="sr-only">(opens in a new tab)</span>
+          </a>
+        ) : repository.local ? (
+          <p className="font-mono text-[13px] text-muted-foreground">
+            {repository.local.path}
+            {repository.local.mode === "git"
+              ? ` · Git${repository.local.branch ? ` (${repository.local.branch})` : ""}`
+              : " · files only"}
+          </p>
+        ) : null}
       </section>
 
       {actionError ? (
@@ -263,11 +290,7 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
         <CardHeader className="flex-row flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5">
             <CardTitle>Import</CardTitle>
-            <CardDescription>
-              {snapshot
-                ? `Snapshot of ${snapshot.refName} at ${snapshot.commitSha.slice(0, 12)}, published ${formatDate(snapshot.publishedAt)}.`
-                : "No snapshot has been published yet."}
-            </CardDescription>
+            <CardDescription>{snapshotDescription(snapshot)}</CardDescription>
           </div>
           <div className="flex flex-wrap gap-2">
             {active && latest ? (
@@ -288,7 +311,12 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
                 size="sm"
                 disabled={busy || repository.status === "deleting"}
                 onClick={() =>
-                  void run(() => repositoryClient.reimport(repository.id))
+                  repository.provider === "archive"
+                    ? setReimportOpen((open) => !open)
+                    : void run(() => repositoryClient.reimport(repository.id))
+                }
+                aria-expanded={
+                  repository.provider === "archive" ? reimportOpen : undefined
                 }
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -307,6 +335,46 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {reimportOpen && repository.provider === "archive" && !active ? (
+            <section
+              aria-label="Re-import from a new archive"
+              className="space-y-2 rounded-md border border-border p-3"
+            >
+              <p className="text-[13px]">
+                Choose the new ZIP archive. The current snapshot stays until the
+                new one is published.
+              </p>
+              <ZipImportPanel
+                projectId={repository.projectId}
+                repository={repository}
+                onImported={() => {
+                  setReimportOpen(false);
+                  void load();
+                }}
+              />
+            </section>
+          ) : null}
+          {repository.provider !== "github" &&
+          repository.status !== "deleting" ? (
+            <PatternEditor
+              id="repository-patterns"
+              patterns={repository.exclusionPatterns ?? []}
+              applyLabel="Save for the next import"
+              onApply={async (patterns) => {
+                await repositoryClient.setExclusions(repository.id, patterns);
+                await load();
+              }}
+            />
+          ) : null}
+          {latest?.status === "succeeded" && latest.previewChanged ? (
+            <Alert variant="info" role="status">
+              <AlertTitle>The source changed after its preview</AlertTitle>
+              <AlertDescription>
+                The published snapshot reflects the files as they were read,
+                which differ from the preview you saw.
+              </AlertDescription>
+            </Alert>
+          ) : null}
           {active && latest ? <ImportProgress importSummary={latest} /> : null}
           {latest?.status === "failed" && latest.errorMessage ? (
             <Alert variant="destructive">
@@ -317,8 +385,14 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
           {snapshot ? (
             <dl className="grid grid-cols-2 gap-4 text-[13px] sm:grid-cols-4">
               <Stat
-                label="Default branch"
-                value={repository.defaultBranch ?? snapshot.refName}
+                label={
+                  snapshot.history === "none" ? "History" : "Default branch"
+                }
+                value={
+                  snapshot.history === "none"
+                    ? "None (source snapshot)"
+                    : (repository.defaultBranch ?? snapshot.refName ?? "—")
+                }
               />
               <Stat
                 label="Files"
@@ -668,9 +742,9 @@ function DeleteRepositoryDialog({
           <DialogHeader>
             <DialogTitle>Delete repository</DialogTitle>
             <DialogDescription>
-              This removes the local copy, its snapshots and file lists. The
-              repository on GitHub is not affected. Running imports are
-              cancelled first.
+              This removes Revfolio&apos;s copy, its snapshots and file lists.
+              The original repository, archive or folder is not affected.
+              Running imports are cancelled first.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">

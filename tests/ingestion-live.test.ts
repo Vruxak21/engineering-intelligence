@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import { createGitRunner } from "../packages/ingestion/src/git.ts";
 import { runRepositoryImport } from "../packages/ingestion/src/import-job.ts";
 import { fetchGitHubMetadata } from "../packages/ingestion/src/github-metadata.ts";
 import { createFakeImportStore } from "./helpers/fake-import-store.ts";
+import { removeTree } from "./helpers/remove-tree.ts";
 
 /**
  * Opt-in live check (acceptance I18): imports one tiny public GitHub repository over the
@@ -59,7 +60,7 @@ describe.runIf(enabled)("live public GitHub import (opt-in)", () => {
       expect(snapshot.commitSha).toMatch(/^[0-9a-f]{40}$/);
       expect(snapshot.files.length).toBeGreaterThan(0);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeTree(root);
     }
   }, 180_000);
 });

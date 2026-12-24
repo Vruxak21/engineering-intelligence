@@ -16,12 +16,23 @@ import { sendApiError } from "./request-security.ts";
  */
 const CREDENTIAL_FIELDS = new Set(["token", "accessKey"]);
 
-function holdsCredential(value: unknown, depth = 0): boolean {
+/**
+ * Only parsed request data is searched: strings, arrays and plain objects (JSON bodies and
+ * query objects). Any other object, such as the request stream an archive upload's body
+ * is, is not walked: its properties are runtime internals, not owner input, and walking
+ * them took about 100 ms and over 100 MiB per upload (ING-003 remediation, T3-04).
+ */
+function isPlainObject(value: object) {
+  const prototype = Object.getPrototypeOf(value) as unknown;
+  return prototype === Object.prototype || prototype === null;
+}
+
+export function holdsCredential(value: unknown, depth = 0): boolean {
   if (depth > 8) return false;
   if (typeof value === "string") return containsGitHubCredential(value);
   if (Array.isArray(value))
     return value.some((item) => holdsCredential(item, depth + 1));
-  if (value && typeof value === "object")
+  if (value && typeof value === "object" && isPlainObject(value))
     return Object.entries(value).some(
       ([key, item]) =>
         // A key could itself be the pasted token.
@@ -33,7 +44,12 @@ function holdsCredential(value: unknown, depth = 0): boolean {
 
 export function registerCredentialGuard(app: FastifyInstance) {
   app.addHook("preValidation", async (request, reply) => {
-    if (holdsCredential(request.body) || holdsCredential(request.query))
+    // The query parser's objects have their own empty prototype: search a plain copy.
+    const query =
+      request.query && typeof request.query === "object"
+        ? { ...request.query }
+        : request.query;
+    if (holdsCredential(request.body) || holdsCredential(query))
       return sendApiError(
         reply,
         400,

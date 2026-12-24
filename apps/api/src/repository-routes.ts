@@ -34,6 +34,8 @@ export type RepositoryRouteOptions = {
   jobs: RepositoryApiJobs;
   maxAttempts: number;
   log?: (event: Record<string, string | number | boolean>) => void;
+  /** ING-003 (T3-02): true when the storage quota is used up; imports are refused (507). */
+  quotaExhausted?: (sourceId?: string) => Promise<boolean>;
 };
 
 const UUID_PATTERN =
@@ -237,6 +239,13 @@ export function registerRepositoryRoutes(
           `invalid_url.${parsed.code}`,
           parsed.message,
         );
+      if (await options.quotaExhausted?.())
+        return sendApiError(
+          reply,
+          507,
+          "storage_quota",
+          IMPORT_ERROR_MESSAGES.storage_quota,
+        );
       const created = await store.createRepositoryWithImport({
         projectId: request.params.id.toLowerCase(),
         owner: parsed.value.owner,
@@ -316,13 +325,33 @@ export function registerRepositoryRoutes(
 
   // ----------------------------------------------------------------- imports
 
-  app.post<{ Params: { id: string } }>(
+  app.post<{ Params: { id: string }; Body: { sourceId?: string } }>(
     "/repositories/:id/imports",
-    { bodyLimit: BODY_LIMIT, schema: { params: idParams } },
+    {
+      bodyLimit: BODY_LIMIT,
+      schema: {
+        params: idParams,
+        // ING-003: an archive re-import names its new upload; a folder may name a preview.
+        body: {
+          type: "object",
+          additionalProperties: false,
+          properties: { sourceId: { type: "string", pattern: UUID_PATTERN } },
+        },
+      },
+    },
     async (request, reply) => {
+      const sourceId = request.body?.sourceId?.toLowerCase();
+      if (await options.quotaExhausted?.(sourceId))
+        return sendApiError(
+          reply,
+          507,
+          "storage_quota",
+          IMPORT_ERROR_MESSAGES.storage_quota,
+        );
       const result = await store.requestImport(
         request.params.id.toLowerCase(),
         options.maxAttempts,
+        sourceId ? { sourceId } : {},
       );
       if (!result.ok && result.reason === "not_found")
         return sendApiError(
@@ -349,6 +378,33 @@ export function registerRepositoryRoutes(
           409,
           result.reason,
           IMPORT_ERROR_MESSAGES[result.reason],
+        );
+      if (!result.ok && result.reason === "source_required")
+        return sendApiError(
+          reply,
+          409,
+          "source_required",
+          "Upload the new ZIP archive to re-import this repository.",
+        );
+      if (
+        !result.ok &&
+        (result.reason === "source_not_ready" ||
+          result.reason === "source_mismatch")
+      )
+        return sendApiError(
+          reply,
+          409,
+          result.reason,
+          result.reason === "source_not_ready"
+            ? "Preview the source again before importing it."
+            : "This source cannot be used for that import.",
+        );
+      if (!result.ok && result.reason === "too_many_patterns")
+        return sendApiError(
+          reply,
+          409,
+          "too_many_patterns",
+          "Together with this repository's exclusion patterns, the upload's patterns exceed 100. Remove some patterns first.",
         );
       if (!result.ok && result.reason === "active_exists")
         return reply.code(409).send({

@@ -783,10 +783,13 @@ describe("snapshot file storage", () => {
   });
 
   it("bounds a file page by bytes, whatever the path lengths (review B-4)", async () => {
+    const COUNT = 1000;
     const repo = await newRepository();
     await store.claimImport(repo.importId, "w1");
-    // 300 paths of 1,000 control characters: each is JSON-escaped to 6 bytes.
-    const files = Array.from({ length: 300 }, (_, index) =>
+    // Paths of 1,000 control characters. Since ING-003 (S10) each is displayed as the
+    // visible escape "\u{0001}" (9 bytes in JSON) and the display path is capped at
+    // 1,024 characters, so about 1.2 KB a row: 1,000 rows need several 512 KiB pages.
+    const files = Array.from({ length: COUNT }, (_, index) =>
       file(index, `${String(index).padStart(4, "0")}${"\u0001".repeat(1000)}`),
     );
     const snapshotId = (await store.createStagingSnapshot({
@@ -809,9 +812,9 @@ describe("snapshot file storage", () => {
         refName: "main",
         commitSha: COMMIT_A,
         counts: {
-          fileCount: 300,
+          fileCount: COUNT,
           includedCount: 0,
-          excludedCount: 300,
+          excludedCount: COUNT,
           includedBytes: 0,
         },
       }),
@@ -835,7 +838,7 @@ describe("snapshot file storage", () => {
       cursor = page.nextCursor;
     }
     expect(pages).toBeGreaterThan(1);
-    expect(seen).toEqual(Array.from({ length: 300 }, (_, index) => index));
+    expect(seen).toEqual(Array.from({ length: COUNT }, (_, index) => index));
   });
 });
 

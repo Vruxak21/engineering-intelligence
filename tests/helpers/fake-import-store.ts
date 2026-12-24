@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DiscoveredFile } from "../../packages/ingestion/src/discovery.ts";
+import type { SnapshotRowInput } from "../../packages/ingestion/src/import-job.ts";
 import type {
   ImportJobStore,
   ImportPhase,
@@ -25,6 +25,8 @@ export type FakeImport = {
   errorCode: string | null;
   consumedRequeues: number;
   freeRequeues: number;
+  /** T3-05: requeued with no job to carry it (a worker shutdown). */
+  awaitingSend?: boolean;
   outcome: unknown;
 };
 
@@ -37,9 +39,19 @@ export function createFakeImportStore(
     maxAttempts?: number;
     currentSnapshot?: {
       id: string;
-      commitSha: string;
+      commitSha: string | null;
       rulesVersion: number;
+      history?: "git" | "none";
+      treeSha?: string | null;
+      contentDigest?: Buffer | null;
+      exclusionsDigest?: Buffer | null;
     } | null;
+    /** ING-003: archive and local repositories. */
+    provider?: "github" | "archive" | "local";
+    local?: { path: string; mode: "git" | "files"; branch: string | null };
+    sourceId?: string;
+    exclusionPatterns?: string[];
+    previewDigest?: Buffer | null;
     lifecycle?: "active" | "deleting";
     /** ING-002: how the claimed repository reaches GitHub. */
     access?:
@@ -57,8 +69,15 @@ export function createFakeImportStore(
       string,
       {
         status: "staging" | "published";
-        commitSha: string;
-        files: DiscoveredFile[];
+        commitSha: string | null;
+        files: SnapshotRowInput[];
+        history?: "git" | "none";
+        treeSha?: string | null;
+        contentDigest?: Buffer | null;
+        exclusionsDigest?: Buffer | null;
+        refName?: string | null;
+        storedBytes?: number | null;
+        previewChanged?: boolean | null;
       }
     >(),
     currentSnapshot: options.currentSnapshot ?? null,
@@ -112,7 +131,12 @@ export function createFakeImportStore(
         repositoryId,
         attempt: state.import.attempt,
         maxAttempts: state.import.maxAttempts,
+        sourceId: options.sourceId ?? null,
+        exclusionPatterns: options.exclusionPatterns ?? [],
+        previewDigest: options.previewDigest ?? null,
         repository: {
+          ...(options.provider ? { provider: options.provider } : {}),
+          ...(options.local ? { local: options.local } : {}),
           owner: options.owner ?? "octo",
           name: options.name ?? "fixture",
           canonicalUrl:
@@ -154,6 +178,11 @@ export function createFakeImportStore(
         status: "staging",
         commitSha: input.commitSha,
         files: [],
+        history: input.history ?? "git",
+        treeSha: input.treeSha ?? null,
+        contentDigest: input.contentDigest ?? null,
+        exclusionsDigest: input.exclusionsDigest ?? null,
+        refName: input.refName,
       });
       return id;
     },
@@ -180,10 +209,16 @@ export function createFakeImportStore(
       if (state.lifecycle !== "active") return "deleting";
       const snapshot = state.snapshots.get(input.snapshotId)!;
       snapshot.status = "published";
+      snapshot.storedBytes = input.storedBytes ?? null;
+      snapshot.previewChanged = input.previewChanged ?? null;
       state.currentSnapshot = {
         id: input.snapshotId,
         commitSha: input.commitSha,
         rulesVersion: 1,
+        history: snapshot.history,
+        treeSha: snapshot.treeSha,
+        contentDigest: snapshot.contentDigest,
+        exclusionsDigest: snapshot.exclusionsDigest,
       };
       state.import.status = "succeeded";
       state.import.phase = "done";
@@ -212,6 +247,7 @@ export function createFakeImportStore(
       state.import.status = "queued";
       state.import.workerId = null;
       state.import.errorCode = input.code;
+      state.import.awaitingSend = input.awaitingSend === true;
       if (input.consumeAttempt) state.import.consumedRequeues += 1;
       else {
         state.import.freeRequeues += 1;

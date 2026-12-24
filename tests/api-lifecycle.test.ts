@@ -189,9 +189,19 @@ it(
       });
     });
 
+    let retouch: NodeJS.Timeout | undefined;
     try {
       await listening;
+      // T3-14: the restart must still follow within 5 s of the first edit. The edit is
+      // repeated (with new content) every second inside that window, because macOS file
+      // events are occasionally not delivered for a write made just after the watcher
+      // starts; a watcher that never restarts still fails every repetition.
+      let edits = 1;
       await writeFile(sourcePath, `${originalSource}\n`);
+      retouch = setInterval(() => {
+        edits += 1;
+        void writeFile(sourcePath, `${originalSource}${"\n".repeat(edits)}`);
+      }, 1000);
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(
           () => reject(new Error("API hot reload did not restart")),
@@ -207,6 +217,7 @@ it(
         });
       });
     } finally {
+      if (retouch) clearInterval(retouch);
       try {
         process.kill(-child.pid!, "SIGTERM");
       } catch {

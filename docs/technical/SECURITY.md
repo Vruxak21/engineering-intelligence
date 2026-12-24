@@ -37,7 +37,7 @@ Trivy or another approved open-source scanner must be run against the exact conf
 - Phase 03.6: `api-client.ts` imports `server-only`, so importing it from a client component fails the build (verified with a disposable negative build). Upstream bodies are limited to 64 KiB: an oversized `Content-Length` is rejected before reading, streamed bytes are counted, and the stream is cancelled on overflow, invalid UTF-8, deadline or caller abort. Validated readiness bodies are re-emitted from the schema, so unknown upstream fields are dropped. A client-bundle sentinel build found no backend origin, environment-variable name or adapter internals in `.next/static`.
 - Contradictory upstream evidence (for example HTTP 503 with every check ready, or a ready aggregate with a failed required check) is reported as `inconsistent_response` with unknown capability state and never as an all-clear.
 - UI-001 final verification: a caller-cancelled status request yields no snapshot (`/api/system/status` returns an empty `499` with `no-store`), so a superseded browser request is never recorded as an upstream timeout. A `/health` timeout or connection failure while `/ready` answers is reported as `timeout` or `unreachable` with unverified capabilities, not as a contradiction; a health error or invalid body alongside a ready answer remains `inconsistent_response`.
-- Supply chain: pnpm 12 runs with `trustPolicy: no-downgrade`, a 7-day `minimumReleaseAge` (`minimumReleaseAgeStrict: true`), `strictPeerDependencies`, `engineStrict` and an explicit `allowBuilds` list. These are not to be relaxed to make an install pass. `prisma@7.10.1` (CLI) fails the trust policy because it lacks the trusted-publisher provenance earlier releases had, so the project pins the trusted Prisma 7.9.1 with exact overrides `mysql2: "3.24.4"` and `deepmerge-ts: "8.0.2"` (the versions 7.10.1 itself ships) instead of adding any trust exception. Do not run `prisma studio` on 7.9.1 (it predates 7.10.0's Studio origin checks). See [UI-001-prisma-trust-recommendation.md](../reports/UI-001-prisma-trust-recommendation.md). A clean `pnpm audit` does not override a trust-policy failure.
+- Supply chain: pnpm 12 runs with `trustPolicy: no-downgrade`, a 7-day `minimumReleaseAge` (`minimumReleaseAgeStrict: true`), `strictPeerDependencies`, `engineStrict` and an explicit `allowBuilds` list. These are not to be relaxed to make an install pass. `prisma@7.10.1` (CLI) fails the trust policy because it lacks the trusted-publisher provenance earlier releases had, so the project pins the trusted Prisma 7.9.1 with exact overrides `mysql2` and `deepmerge-ts: "8.0.2"` instead of adding any trust exception. `mysql2` was `3.24.4` (the version 7.10.1 ships) until ING-003 remediation, which moved it to `3.25.0` (owner-approved) to fix GHSA-f763-mv98-7rv9 / CVE-2026-139877. 3.25.0 satisfied every supply-chain policy unchanged and only removed a transitive dependency (`named-placeholders`). `mysql2` reaches the tree only through the Prisma CLI; the application uses PostgreSQL. Do not run `prisma studio` on 7.9.1 (it predates 7.10.0's Studio origin checks). See [UI-001-prisma-trust-recommendation.md](../reports/UI-001-prisma-trust-recommendation.md). A clean `pnpm audit` does not override a trust-policy failure.
 
 ## ING-001 repository import controls
 
@@ -152,3 +152,55 @@ See [ADR 0007](../decisions/0007-private-github-access.md) for the rationale.
 - **Same-origin script.** Script running on Revfolio's own origin can read the binding half; it could already call the API. This includes a process that binds Revfolio's web port while the web app is stopped (port squatting), so stop the API with the web app and prefer an uncommon `WEB_PORT` on shared machines.
 - **Cookie overwrite.** Another local port can overwrite the session cookie and sign the owner out; it cannot use the session.
 - **Revocation.** Revfolio does not revoke tokens on GitHub (Q6 deferred); revoke them manually as `SETUP.md` describes.
+
+## ING-003 archive and local-folder controls
+
+See [ADR 0009](../decisions/0009-zip-and-local-import.md). Archives and folders are untrusted data: nothing in them is extracted to disk, executed, or used as configuration.
+
+**Archives:**
+
+- `yauzl` with strict names and entry sizes, plus Revfolio's own validation. Before any content is read, the import refuses:
+  - ambiguous paths: traversal, absolute or drive paths, backslashes, duplicates, NFC collisions, file/directory conflicts, disagreeing Unicode-path fields;
+  - local/central header mismatches, prepended data and gaps;
+  - overlapping entries, compression ratios over the limit, and archives over the entry, path or size limits.
+- CRC-32 is verified while streaming. Encrypted entries and unsupported methods are recorded, never read.
+
+**Excluded content is never stored.** Only included, non-binary content reaches the snapshot object store. Secrets, user-excluded files, Git metadata (including disguised `.git` names) and links are recorded by path only.
+
+**Local folders:**
+
+- Off by default, confined to `IMPORT_LOCAL_ROOTS`. Revfolio's storage and key directories are refused, with everything inside them. Roots that are, or contain, a home directory are ignored.
+- The walk never follows symbolic links (Linux: descriptor-relative `O_NOFOLLOW`; macOS: `O_NOFOLLOW_ANY` plus device and inode identity checks around each listing).
+- Hard-linked and special files are excluded. Each file is re-verified when read. Any change gives `source_changed` and a retry.
+
+**Local Git:**
+
+- `.git` is inspected for links, `commondir`/`gitdir`/alternates, other devices and dangerous configuration before Git runs.
+- The clone uses `file://` with `--no-local`, an isolated configuration and environment, and fsck. The `-c` overrides protect the cloning side only; Git does not pass them to `upload-pack`. The source side relies on `upload-pack` ignoring program settings in the repository's configuration, on the inspection above and on the start-up probe.
+- The folder and its `.git` are held open and their identity is compared before and after the inspection and the clone, so a swapped folder gives `source_changed`. A local process that can write to the parent folder could still swap and restore it between two checks; nothing from it is executed.
+- A start-up probe with a hostile repository must show that no configured command runs; otherwise Git-backed local import is disabled and only files-only mode remains.
+
+**Uploads:**
+
+- A dedicated streaming route with a declared length (a chunked body or missing length gets `411`). The size, quota and free-disk checks run before a byte is accepted. One upload runs at a time.
+- Files are written `0600` in the storage service directory and renamed only when complete. The completed upload is recorded under the storage-quota lock, so concurrent uploads and imports cannot together exceed `IMPORT_MAX_STORAGE_BYTES`.
+- A stalled or endless upload cannot hold the single upload slot: it is stopped after `IMPORT_UPLOAD_IDLE_TIMEOUT_MS` without data (60 s) or `IMPORT_UPLOAD_TOTAL_TIMEOUT_MS` in total (30 min), and its partial file and row are removed.
+- The body is read with flow control (at most one chunk in memory) and chunk buffers are collected every 8 MiB, keeping API memory growth for a 1 GiB upload within the 64 MiB limit (see the remediation report for measurements).
+- A refused upload is answered before its connection closes; the rest of its body is discarded within 8 MiB or 5 s. The web proxy asks first (`Expect: 100-continue`), so a refusal that needs only the headers is given before any of the body is sent.
+- The upload file name is stored and shown, so it is checked for GitHub credentials like any other text (`400 credential_in_text_field`).
+
+**Snapshots:**
+
+- A published snapshot is read-only on disk: directories `0500`, files `0400`. Only Revfolio's storage deletion restores write permission, immediately before it removes the tree. Links inside a tree are never followed by either step.
+
+**Temporary archive retention risk:**
+
+- An uploaded archive is a complete, unencrypted copy of possibly sensitive source code (it may include secrets the import later excludes).
+- It stays on disk from upload until:
+  - its import reaches a terminal state (deleted by the worker straight away);
+  - its inspection rejects it (deleted straight away);
+  - it is abandoned (`DELETE /api/sources/:id`: deleted by the API at once; an inspection in progress stops at its next heartbeat);
+  - its repository is deleted (deleted by the deletion job); or
+  - it expires unused after `IMPORT_UPLOAD_TTL_MS` (24 hours by default).
+- Worker deletions happen only while storage ownership is verified. Maintenance (every `IMPORT_MAINTENANCE_INTERVAL_MS`) repeats them, and also removes any `<uuid>.zip` or `<uuid>.zip.part` in the uploads directory that no row needs any more (after 60 s), which covers a crash between deleting a row and its file. A stopped worker therefore delays only the deletions that are the worker's.
+- While it exists, it is protected only by its `0600` mode and the storage directory's permissions. Any backup or snapshot of the storage directory taken in that window also contains it. Owners who need stronger guarantees should keep the storage directory on an encrypted volume, exclude `repositories/uploads/` from backups, and delete sources they abandon (`DELETE /api/sources/:id`).

@@ -6,7 +6,6 @@ import {
   readdir,
   readFile,
   rename,
-  rm,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,6 +24,7 @@ import {
   type ImportJobDependencies,
 } from "../packages/ingestion/src/import-job.ts";
 import { createFakeImportStore } from "./helpers/fake-import-store.ts";
+import { removeTree } from "./helpers/remove-tree.ts";
 
 /**
  * ING-002 owner-operated live check (P20, Q7). Runs the production REST client, Git runner
@@ -209,7 +209,7 @@ describe.runIf(enabled)("ING-002 live GitHub verification (opt-in)", () => {
       });
       expect([401, 403, 404]).toContain(push.status);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeTree(root);
     }
   }, 120_000);
 
@@ -349,7 +349,7 @@ describe.runIf(enabled)("ING-002 live GitHub verification (opt-in)", () => {
       expect(leakedToDisk).toBe(false);
       expect(configMentionsHeader).toBe(false);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeTree(root);
     }
   }, 600_000);
 });

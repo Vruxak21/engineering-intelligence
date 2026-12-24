@@ -71,11 +71,15 @@ afterEach(async () => {
   app = undefined;
 });
 
-function build(store = stubStore().store, jobs = stubJobs().jobs) {
+function build(
+  store = stubStore().store,
+  jobs = stubJobs().jobs,
+  quotaExhausted?: (sourceId?: string) => Promise<boolean>,
+) {
   app = withSession(
     createApp({
       auth: testAuth(),
-      repositories: { store, jobs, maxAttempts: 3 },
+      repositories: { store, jobs, maxAttempts: 3, quotaExhausted },
     }),
   );
   return app;
@@ -289,6 +293,33 @@ describe("Fastify request boundary", () => {
 });
 
 describe("repository routes", () => {
+  it("T3-02: refuses new imports and re-imports when the storage quota is used up", async () => {
+    const { store, calls } = stubStore();
+    const asked: Array<string | undefined> = [];
+    const target = build(store, stubJobs().jobs, async (sourceId) => {
+      asked.push(sourceId);
+      return true;
+    });
+    const created = await target.inject({
+      method: "POST",
+      url: `/projects/${PROJECT_ID}/repositories`,
+      headers: JSON_HEADERS,
+      payload: { url: "github.com/octo/repo" },
+    });
+    expect(created.statusCode).toBe(507);
+    expect(created.json().error.code).toBe("storage_quota");
+    const sourceId = randomUUID();
+    const again = await target.inject({
+      method: "POST",
+      url: `/repositories/${REPOSITORY_ID}/imports`,
+      headers: JSON_HEADERS,
+      payload: { sourceId },
+    });
+    expect(again.statusCode).toBe(507);
+    expect(asked).toEqual([undefined, sourceId]);
+    expect(calls).toEqual([]);
+  });
+
   it("validates repository URLs server-side and never stores invalid input", async () => {
     const { store, calls } = stubStore();
     const response = await build(store).inject({

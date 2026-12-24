@@ -64,6 +64,37 @@ See [ADR 0007](../decisions/0007-private-github-access.md).
 - `/repositories` has a Public/Private source switch, a connection picker, URL import, and a discovery dialog with batch selection.
 - Repository pages show Private and Disconnected badges and a rebind panel.
 
+## ZIP archives and local folders (ING-003)
+
+See [ADR 0009](../decisions/0009-zip-and-local-import.md). Repositories now have a `provider`: `github`, `archive` or `local`.
+
+**Sources and previews:**
+
+- An *import source* (`app.import_sources`, `packages/database/src/import-sources.ts`) is an uploaded archive or a selected folder awaiting import. It moves through `receiving → received → inspecting → ready | rejected → consumed | expired`.
+- `apps/api/src/source-routes.ts` streams uploads to `<storage>/repositories/uploads/<id>.zip`, creates local sources, and serves previews. `apps/web/lib/upload-proxy.ts` streams the upload body from Next.js through `upload-transport.ts` (`node:http` with `Expect: 100-continue`, so early refusals arrive intact); every other route uses the JSON proxy. `upload-deadline.ts` sets one deadline across API, proxy, Next.js server and browser; `instrumentation.ts` applies it to the Next.js server.
+- The worker's `source.inspect` queue (`packages/ingestion/src/source-inspection.ts`) reads names and sizes only and stores a bounded preview with its digest. Archives are released (`releaseSourceArchives`) right after an import ends, an inspection rejects, or a repository is deleted; the API deletes an abandoned archive itself. Maintenance repeats the release, sweeps orphaned upload files, expires unused uploads, and backfills `stored_bytes`.
+- Upload bodies are read by `apps/api/src/upload-receiver.ts` (flow control, idle and total timeouts, answer-then-drain refusals); `apps/api/src/gc.ts` provides the young-generation collection that bounds chunk garbage. `apps/api/src/credential-guard.ts` searches only parsed request data, never an upload's request stream.
+
+**Reading:**
+
+- `archive-reader.ts`: `yauzl` plus a strict validation layer (ambiguity, header consistency, overlap, ratio, limits, CRC).
+- `local-source.ts`: root confinement and a no-follow walk (descriptor-relative on Linux, `O_NOFOLLOW_ANY` plus identity checks on macOS), with read-time re-verification.
+- `local-git.ts`: `.git` inspection and the start-up isolation probe. `git.ts` gains `cloneLocalBare` (`file://`, `--no-local`) and the object-store writers.
+- `exclusion-patterns.ts`: add-only patterns with a bounded matcher. `discovery.ts` classifies source entries.
+
+**Imports (`import-job.ts`):**
+
+- One job, three acquire steps: `acquireGitHub` (ING-001/002), `acquireLocalGit` (Git-backed local folders: a real commit) and `acquireSource` (archives and files-only folders). Discovery and publication are shared.
+- Source-only content goes through `source-import.ts` → `object-store.ts`: included blobs via `git fast-import`, trees verified with `git mktree`, and `refs/revfolio/snapshot` pointing at the root tree. Snapshots have `history = 'none'` and no commit.
+- Publication records `stored_bytes` and `preview_changed`, and seals the snapshot read-only (directories `0500`, files `0400`); `packages/storage` restores write permission only to delete a tree.
+- Storage quota: one usage definition and one advisory lock (`packages/database/src/import-sources.ts`) shared by upload completion and snapshot publication; the job caps clone and read sizes at the quota left.
+- Worker shutdown hands interrupted imports over with a fresh job before the queue closes (`stopWorkers`, then `close`).
+
+**Web:**
+
+- `/repositories` has a four-way source switch: Public, Private, ZIP and Local (`components/repositories/source-import.tsx`). The ZIP and Local panels show the preview, a pattern editor that forces a new preview, a branch picker and the history mode.
+- Repository pages show source badges ("Source snapshot · no Git history"). They hide GitHub links for other providers, edit patterns for the next import, and re-import an archive from a new upload.
+
 ## Planned data flows (Phase 04+)
 Import validates source, authenticates with least privilege, fetches Git objects without executing project code, parses supported files, stores content-addressed chunks and revision mappings, builds indexes, then publishes ready revision. Poll refs with backoff; compare old/new SHA; update changed/deleted files, preserve history per policy, publish atomically. Chat authorizes sources before hybrid search; query planner uses keyword/vector/Git/graph tools as needed; cite immutable SHA/path/line or transcript time. Local model default; optional external provider only with informed authorization.
 

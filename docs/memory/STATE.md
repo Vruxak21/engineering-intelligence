@@ -1,5 +1,151 @@
 # State
 
+**ING-003 (Phase 06) ZIP and local project import: publication approved; final checks done, publication in progress (24 December 2026).**
+
+| | |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
+| Remediation report | [`ING-003-remediation.md`](../reports/ING-003-remediation.md), section 10 (changes, focused review, results, matrix) |
+| Review report | [`ING-003-review.md`](../reports/ING-003-review.md), section 9 (status of each finding) |
+
+- **Fixed:** the five blockers (ZIP-1, ZIP-2, LOC-1, API-1, UI-1) and every other finding the owner approved, plus eight gaps found by the focused review of the corrections.
+- **Final review:** the eight later fixes were reviewed independently, with no blocker, and the worker's shutdown branch has a direct test (section 10.7).
+- **Results:** unit 799, UI 102, formal 9, Playwright 21, integration harness 131/131, real-stack E2E with a 1 GiB upload, Linux arm64 unit suites 794; scans show known items only.
+- **Accepted limitations:** Next.js upload memory (about 108 MiB) and no quota pre-check for private GitHub imports. Linux is verified by unit suites only. Open items are in `tasks/BACKLOG.md` (ING3-*).
+- **Next:** publish by `docs/technical/GIT_WORKFLOW.md`. Applying the migration to the development database and Phase 07 (IDX-001) need separate approval.
+- **Still outstanding from ING-002:** run `pnpm db:migrate:deploy`, unlock once, delete `~/.revfolio-live/token` and revoke the live-check token.
+
+### Previous checkpoint (ING-003 formal review)
+
+**ING-003 (Phase 06) ZIP and local project import: formal code review complete; NOT ready for publication (24 December 2026).**
+
+| | |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
+| Committed | Nothing |
+| Review report | [`ING-003-review.md`](../reports/ING-003-review.md) (blockers in section 2, decisions in section 7) |
+| Remediation report | [`ING-003-remediation.md`](../reports/ING-003-remediation.md) |
+
+- **Blockers:**
+  - ZIP-1 (High): a deep-path archive blocks the worker for minutes, because the parent check is quadratic and depth and length are not enforced in the reader.
+  - ZIP-2: display escaping excludes emoji, joiner and bidirectional names, including for GitHub imports; `RULES_VERSION` unchanged.
+  - LOC-1: subfolders of protected folders (such as `.local/data`) are selectable.
+  - API-1: the upload file name bypasses the credential guard, a regression from the T3-04 guard change.
+  - UI-1: early API refusals reach browser users as 502 through the proxy.
+- **Fix in the same pass:** DB-1 (patterns cannot fix a released rejected archive), ZIP-3 (lone surrogate breaks the preview JSON), and LOC-3 (the `-c` upload-pack rationale in code, the ADR and `SECURITY.md` is wrong).
+- **Assessed as acceptable limitations:**
+  - Next.js upload memory: a bounded 55–115 MiB constant;
+  - the private GitHub quota pre-check: a UX gap only;
+  - Linux: unverified, fails closed; publication needs a "macOS only" note;
+  - the ING-001 intermittent test failure: likely test pollution, not established.
+- **Next:** owner approval for remediation of the review findings. Do not commit, push, merge, apply the migration to the development database, or begin Phase 07.
+- **Still outstanding from ING-002:** run `pnpm db:migrate:deploy`, unlock once, delete `~/.revfolio-live/token` and revoke the live-check token.
+
+### Previous checkpoint (ING-003 remediation)
+
+**ING-003 (Phase 06) ZIP and local project import: testing findings remediated and retested; awaiting formal code review approval (22 December 2026).**
+
+| | |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
+| Committed | Nothing |
+| Remediation report | [`ING-003-remediation.md`](../reports/ING-003-remediation.md) (acceptance matrix in section 9) |
+| Testing report | [`ING-003-testing.md`](../reports/ING-003-testing.md) |
+| Implementation | [`ING-003-implementation.md`](../reports/ING-003-implementation.md) · [ADR 0009](../decisions/0009-zip-and-local-import.md) |
+
+- **Remediated:**
+  - T3-01 to T3-14;
+  - case-fold archive collisions (now rejected as `archive_ambiguous`);
+  - read-only published snapshots (files 0400, directories 0500);
+  - `mysql2` override 3.25.0 (audit clean).
+- **Not met in testing, now passed:** Z02, Z03, Z05 (API), C01, C02, C03, C05, U02, R01 and R03. All seven `it.fails` tests are now ordinary tests.
+- **Key causes found:**
+  - **Upload memory:** the ING-002 credential guard walked the upload request stream. It now searches only parsed data; API RSS growth is +0.5 to +19 MiB per 1 GiB.
+  - **Worker restart:** pg-boss `stop()` does not wait for handlers. Fixed with `offWork({ wait: true })` plus an import handover; the new worker claims the import in about 0.18 s.
+- **Final results:**
+  - unit: 721 passed;
+  - UI: 89;
+  - integration harness: 126/126 in runs 2, 3 and 4;
+  - ING-003 pipeline: 41/41 ×3;
+  - real-stack E2E with a 1 GiB upload: passed;
+  - hot-reload: 40/40 under load;
+  - fresh frozen install: conditions A/B/C ×3, 720 passed;
+  - isolated `dev:up`/`dev:down`: passed;
+  - audit, trivy and gitleaks: known false positives only.
+- **Limitations (backlog ING3-L-01/02):**
+  - the Next.js upload proxy grows by about 107 MiB per 1 GiB;
+  - the GitHub batch and private imports rely on the worker's quota check.
+- **Next:** formal code review approval. Do not commit, push, merge, apply the migration to the development database, or begin Phase 07.
+- **Still outstanding from ING-002:** run `pnpm db:migrate:deploy`, unlock once, delete `~/.revfolio-live/token` and revoke the live-check token.
+
+### Previous checkpoint (ING-003 formal testing)
+
+**ING-003 (Phase 06) ZIP and local project import: formal testing complete, NOT ready for review sign-off (22 December 2026).**
+
+| | |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
+| Committed | Nothing |
+| Testing report | [`ING-003-testing.md`](../reports/ING-003-testing.md) |
+| Implementation | [`ING-003-implementation.md`](../reports/ING-003-implementation.md) · [ADR 0009](../decisions/0009-zip-and-local-import.md) |
+
+- **Passed:**
+  - Archive validation: Z01, Z04, Z06 (snapshot stores) and Z07; 48-case corpus with 47 as planned; 10,000 fuzz mutants with no hang.
+  - Local folders: L01–L06.
+  - C04, U01 (axe 0 at 3 real-stack states), R02 (isolated `dev:up`/`dev:down`).
+  - Migration upgrade and grants.
+  - Real-stack browser E2E ×5.
+  - Fresh frozen install; conditions A/B/C ×3 (707 passed); UI 89; formal 9; Playwright 21.
+- **Not met:**
+  - Z02: case-fold duplicates.
+  - Z03: `archive_invalid` instead of `archive_bomb`.
+  - Z05: real-stack 1 GiB upload grew API RSS +120–130 MiB; refused uploads get a socket reset.
+  - C02: intermittent restart retry delay, root cause open.
+  - C03: orphaned upload archives after deletion (T3-01, High).
+  - C05: quota checked at upload only (T3-02).
+  - R01: B-4 integration test fails (T3-11); `pnpm audit` fails on `mysql2` GHSA-f763-mv98-7rv9, also on `main` (T3-12).
+- **Partly met:** C01, U02, R03.
+- **Also:** plan 5.7 read-only snapshots not met; the cross-repository duplicate warning is not implemented; S9 timeouts are missing (T3-03).
+- **Hot-reload test (T3-14):** a missed file-watch event under load (4/40 runs on the branch, 1/40 on `main`), not slowness. Timeouts unchanged.
+- **Test-only changes:**
+  - `tests/ing003-pipeline.test.ts` and the opt-in `tests/e2e/ing-003-real.spec.ts`;
+  - the integration harness lists the new suite;
+  - the unit config excludes it.
+- **Next:** formal code review approval, then owner decisions or fixes for T3-01 to T3-13. Do not commit, push, merge, apply the migration to the development database, or begin Phase 07.
+- **Still outstanding from ING-002:** run `pnpm db:migrate:deploy`, unlock once, delete `~/.revfolio-live/token` and revoke the live-check token.
+
+### Previous checkpoint (ING-003 implementation)
+
+**ING-003 (Phase 06) ZIP and local project import: implementation complete, awaiting formal-testing approval (21 December 2026).**
+
+| | |
+|---|---|
+| Branch | `feat/ing-003-zip-local-import`, from `34b66c9` |
+| Committed | Nothing |
+| Plan | Approved with Q1–Q15 and six security corrections |
+| Report | [`ING-003-implementation.md`](../reports/ING-003-implementation.md) |
+| Decision | [ADR 0009](../decisions/0009-zip-and-local-import.md) |
+
+- **Built:**
+  - ZIP upload (streaming, mode 0600, deleted after import or after 24 h unused);
+  - `yauzl` 3.4.0 with a strict validation layer;
+  - source-only snapshots in Git object storage, with no fabricated commits;
+  - local folders under `IMPORT_LOCAL_ROOTS` (off by default), in files-only or Git-backed mode;
+  - metadata-only previews;
+  - add-only exclusion patterns;
+  - web ZIP and Local panels.
+- **Checks:**
+  - typecheck, lint, format and setup check pass;
+  - unit 705 passed, 5 skipped, 1 load-timing failure (`api-lifecycle` hot reload; passes alone);
+  - UI 89 passed;
+  - focused ING-003 and API suites pass.
+- **Not run:** integration, Playwright, build, audit.
+- **Migration** `20261220120000_ing_003_local_sources` is not applied anywhere. The development database needs separate approval (Q14).
+- **Still outstanding from ING-002:** run `pnpm db:migrate:deploy`, unlock once, delete `~/.revfolio-live/token` and revoke the live-check token.
+- **Next:** formal testing approval. Do not commit, push, merge or begin Phase 07.
+
+### Previous checkpoint (DEV-001 complete)
+
 **DEV-001 dev orchestrator complete and published (20 December 2026).** PR [#11](https://github.com/Vruxak21/engineering-intelligence/pull/11), implementation `57cce9d16bdab452db91adef5077a937383ee84d`, merge `89e4fb081022b519c4bd988ffc26b087c10bd653` (tree identical). Fresh remote clone: frozen install, typecheck, lint, format, unit (614 passed, 5 skipped), UI 81, build, audit, setup check and integration 85/85 all passed. Local `main` = `origin/main` = `89e4fb0`. Separate from ING-002 and Phase 06. `pnpm dev:up` / `dev:down` / `dev:status` / `dev:logs`; report [`DEV-001-orchestrator.md`](../reports/DEV-001-orchestrator.md), decision [ADR 0008](../decisions/0008-dev-orchestrator.md).
 
 - **Tested** on isolated resources only (project `engineering-intelligence-devtest`, port 55432): detached and foreground start/stop, repeat runs, occupied port, startup crash, SIGHUP, forced stop, recorded ports, infrastructure restore. The owner's development database was not used.

@@ -62,7 +62,9 @@ function sameIdentity(a: StorageIdentity, b: StorageIdentity) {
   );
 }
 /** Entries the worker itself creates before any repository is imported. */
-const SERVICE_DIRECTORIES = new Set(["git-home", "tmp"]);
+// ING-003: "uploads" holds received archives; like "tmp", it must be empty for storage
+// without repository data to be claimed.
+const SERVICE_DIRECTORIES = new Set(["git-home", "tmp", "uploads"]);
 const LEFTOVER_MARKER = /^\.ownership\.json\.[0-9a-f]{12}\.tmp$/;
 
 export type StorageOwnership =
@@ -133,7 +135,7 @@ async function holdsNoRepositoryData(root: string): Promise<boolean> {
       return false;
     // git-home is Git's private HOME; tmp must be empty (no interrupted clone).
     if (
-      entry.name === "tmp" &&
+      (entry.name === "tmp" || entry.name === "uploads") &&
       (await readdir(join(root, entry.name))).length > 0
     )
       return false;
