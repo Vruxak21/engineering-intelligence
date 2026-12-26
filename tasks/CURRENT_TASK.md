@@ -1,12 +1,12 @@
-# Current task — IDX-001 code parsing and snapshot indexing (publication approved)
+# Current task — IDX-001 code parsing and snapshot indexing (complete)
 
-**IDX-001 (Phase 07) code parsing and snapshot indexing: verified and cleared by the final review (27 December 2026); publication approved.**
+**IDX-001 (Phase 07) code parsing and snapshot indexing: complete and published (27 December 2026). Phase 07 is complete.**
 
 | | |
 |---|---|
-| Branch | `feat/idx-001-code-index`, local, from `0d7249a` |
-| Committed | Nothing |
-| Remediation report | [`IDX-001-remediation.md`](../docs/reports/IDX-001-remediation.md), part B: fixes and current acceptance matrix (B.5); part C: final review and results |
+| Pull request | [#15](https://github.com/Vruxak21/engineering-intelligence/pull/15), squash-merged |
+| Implementation / merge | `b4dceb6` / `2a57f81` (trees identical) |
+| Remediation report | [`IDX-001-remediation.md`](../docs/reports/IDX-001-remediation.md), part B: fixes and current acceptance matrix (B.5); part C: final review and results; part D: publication |
 | Earlier | [`IDX-001-review.md`](../docs/reports/IDX-001-review.md), [`IDX-001-testing.md`](../docs/reports/IDX-001-testing.md), [`IDX-001-plan.md`](../docs/reports/IDX-001-plan.md), ADR 0010 |
 
 - **Fixed:** all Medium findings, the approved Low ones, and what the focused review and the measurements found. No known blocker is left.
@@ -14,7 +14,7 @@
 - **Citations (Phase 08):** chunks through `listCitableChunks` only, never symbols, and never an outdated index (ADR 0010).
 - **`INDEXER_VERSION` is 3.** There are three migrations: `20261224190000_idx_001_code_index`, `20261225120000_idx_001_review` and `20261227120000_idx_001_symbol_file_key`.
 - **Backlog:** IDX1-V-01 to V-19, IDX1-R-03, IDX1-L-01 to L-06.
-- **Next:** publication under `docs/technical/GIT_WORKFLOW.md`, then Phase 08 (RET-001) needs separate planning approval.
+- **Next:** Phase 08 (RET-001) has not started and needs separate planning approval.
 - **Development database:** `pnpm dev:up` applies the IDX-001 migrations. If it was used on this branch before 27 December 2026, only the third one is missing.
 - **Still open (owner):** revoke the live-check token on GitHub if that has not been done. Its local file is gone.
 

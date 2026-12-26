@@ -1,10 +1,10 @@
 # IDX-001 remediation of testing and review findings
 
 **Date:** 25 December 2026.
-**Branch:** `feat/idx-001-code-index`, local, from `main` at `0d7249a`. Nothing is committed, pushed or merged.
+**Branch:** `feat/idx-001-code-index`, from `main` at `0d7249a`. Published on 27 December 2026; see part D.
 **Approval:** remediation of the findings in [`IDX-001-testing.md`](IDX-001-testing.md) (owner message of 25 December 2026).
 **Second round:** the findings of the independent review ([`IDX-001-review.md`](IDX-001-review.md)) were fixed on 25 and 26 December 2026; see **part B** below. Its acceptance matrix (B.5) is the current one and replaces section 5. **Part C** is the final review before publication.
-**Stopped before:** publication. Phase 08 has not started.
+**Status:** published. Phase 08 has not started.
 **Verdict of the first round (part A):** T-01 to T-06 and T-09 are fixed. T-07, T-08 and T-10 are accepted as directed. **P02 now meets its original target.** P03 holds for every file that parses without errors, in all six languages. Read literally it is still not met for 98 ranges in third-party TypeScript and Go files marked `partial` (section 3); this needs the owner's decision.
 
 # Part A: testing findings (first round)
@@ -339,3 +339,18 @@ Run on the final code, in a separate copy with its own frozen install:
 
 - My real-stack script counts one more item as failed, the 401 that the browser logs while signed out. That is expected.
 - **Linux:** in a new container, the very first start of `pnpm` in the API start tests twice ran into their 5 s limit, once also in the worker test. Later runs pass, at about 60 ms each. The tests and the scripts they start are the same as on `main`. The cause is not known (backlog IDX1-R-03).
+
+# Part D: publication (27 December 2026)
+
+| Item | Value |
+|---|---|
+| Branch | `feat/idx-001-code-index` |
+| Implementation commit | `b4dceb6` |
+| Pull request | [#15](https://github.com/Vruxak21/engineering-intelligence/pull/15), squash-merged with `--match-head-commit` |
+| Merge commit | `2a57f81`; its tree is identical to the implementation commit's |
+| Protections | `main` unprotected; squash merge allowed; no hosted workflow active |
+| Secret scan of the staged diff | No leaks |
+| Fresh remote clone (head `b4dceb6`) | Frozen install from an empty store, build, typecheck, lint, format, setup and audit pass; unit 982 passed, 5 skipped; UI 128; Playwright 33 passed, 3 skipped; integration 174/174; tree clean |
+| Synchronization | Local `main` fast-forwarded to `origin/main` at `2a57f81` |
+
+I did not apply the migrations to the development database; that is the owner's action.
