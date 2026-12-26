@@ -1,6 +1,6 @@
 # ADR 0010 — IDX-001 code parsing and snapshot indexing
 
-Status: accepted (plan approved 24 December 2026 with decisions Q1–Q10 and refinements A1–A10). Extended on 25 December 2026 after the independent review: uncertain symbols, unchanging results, versions and citations. Implemented on `feat/idx-001-code-index`, not published. The migrations have been applied only to isolated test databases.
+Status: accepted (plan approved 24 December 2026 with decisions Q1–Q10 and refinements A1–A10). Extended on 25 December 2026 after the independent review: uncertain symbols, unchanging results, versions and citations. Published in PR [#15](https://github.com/Vruxak21/engineering-intelligence/pull/15) (merge `2a57f81`). The owner applies the migrations.
 
 ## Context
 
