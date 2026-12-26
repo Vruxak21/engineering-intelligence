@@ -2,6 +2,7 @@
 # disable scheduled workflows after 60 days without repository activity.
 name: Security
 on:
+  pull_request:
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
