@@ -357,7 +357,7 @@ switch (command) {
     runNode(["scripts/infra-smoke.mjs"]);
     break;
   case "integration":
-    runNode(["scripts/infra-integration.mjs"]);
+    runNode(["scripts/infra-integration.mjs", ...process.argv.slice(3)]);
     break;
   default:
     throw new Error(`Unknown infra command: ${command}`);

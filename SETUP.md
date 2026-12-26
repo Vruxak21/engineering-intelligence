@@ -87,7 +87,7 @@ Platforms: macOS is the verified target. On Linux it starts Docker Desktop only 
 - With another Git, the worker logs `git_unsupported` at the start, with the version it found (`found`) and the ones it accepts (`required`). Imports and code indexing fail until `GIT_BINARY` names a supported one and the worker is restarted.
 - After pulling ING-001, apply its three new migrations with `pnpm db:migrate:deploy`, then rewrite the storage ownership marker (below).
 
-- Hosted CI is intentionally inactive; run root quality commands locally until activation is approved.
+- GitHub Actions runs the same commands for every pull request. See [TESTING.md](docs/technical/TESTING.md#hosted-checks-ci-001).
 
 ## Infrastructure setup
 
@@ -99,7 +99,7 @@ pnpm db:generate
 pnpm db:migrate:deploy
 pnpm infra:smoke
 pnpm build              # integration starts the compiled worker
-pnpm test:integration
+pnpm test:integration   # or one part: --group core|local-import|code-index
 pnpm infra:down
 ```
 
@@ -250,8 +250,6 @@ An upload that stops sending for a minute, or takes longer than 30 minutes, is s
 | `IMPORT_UPLOAD_IDLE_TIMEOUT_MS`  | 60000 (5 s to 10 min)  | An upload that sends nothing for this long is stopped. |
 | `IMPORT_UPLOAD_TOTAL_TIMEOUT_MS` | 1800000 (1 min to 6 h) | Longest time one upload may take.                      |
 | `IMPORT_LOCAL_ROOTS`             | empty (off)            | Folders Revfolio may read.                             |
-
-The GitHub Actions workflow is stored as `.github/workflows/quality.yml.disabled`. After the owner verifies free runner eligibility and approves activation, rename it to `quality.yml`. Its push and pull request triggers then take effect on GitHub. Local quality commands use the same tools.
 
 ### Code index (IDX-001)
 

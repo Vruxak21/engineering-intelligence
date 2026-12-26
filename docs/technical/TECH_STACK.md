@@ -11,7 +11,7 @@
 | UI tools | Monaco, React Flow, Mermaid, TanStack Query as needed |
 | MCP | Official SDK; read-only initially |
 | Storage | Local volumes/filesystem |
-| DevOps | Docker Compose, GitHub Actions within free allowances |
+| DevOps | Docker Compose, GitHub Actions on free standard runners (ADR 0011) |
 | Tests | Vitest, Playwright, Testcontainers, labeled AI evals |
 | Docs | Markdown, GitHub Pages, optional Docusaurus |
 

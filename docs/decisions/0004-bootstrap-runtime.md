@@ -14,7 +14,7 @@ The first implementation task establishes a local development foundation without
 - Keep environment defaults in a repository-root `.env.example` and preserve shell-variable precedence.
 - Use a minimal API development launcher for initial startup-failure propagation while retaining Node watch hot reload.
 - Keep worker lifecycle supervision in the application process; do not add a package-manager supervisor solely to normalize signal status.
-- Keep hosted GitHub Actions inactive until free-runner eligibility is confirmed.
+- Keep hosted GitHub Actions inactive until free-runner eligibility is confirmed. (Confirmed on 27 December 2026; replaced by ADR 0011.)
 - Defer PostgreSQL, pgvector, Prisma, pg-boss, Docker, Ollama, ingestion and Phase 02 functionality.
 
 ## Consequences

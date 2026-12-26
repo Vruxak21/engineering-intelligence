@@ -18,6 +18,7 @@ import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
+import { pinPackageManager } from "./helpers/pnpm-workspace.ts";
 
 const INFRASTRUCTURE_URLS = [
   "DATABASE_URL",
@@ -48,6 +49,7 @@ function apiWorkspace() {
     "scripts/api.mjs",
   ])
     copyFileSync(resolve(file), join(workspace, file));
+  const pins = pinPackageManager(workspace);
   cpSync(resolve("apps/api/src"), join(workspace, "apps/api/src"), {
     recursive: true,
   });
@@ -57,6 +59,8 @@ function apiWorkspace() {
   );
   for (const envFile of [".local/infra.env", ".env"])
     expect(existsSync(join(workspace, envFile))).toBe(false);
+  // pnpm would have added to it, had it asked the registry.
+  onTestFinished(() => expect(pins.unchanged()).toBe(true));
   return workspace;
 }
 

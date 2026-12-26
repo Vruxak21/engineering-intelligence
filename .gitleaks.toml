@@ -1,0 +1,20 @@
+# The default rules, minus two kinds of false positives. Both are narrow on purpose.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "sourcegraph-access-token"
+  [[rules.allowlists]]
+  description = "Full Git object hashes in reports and task records"
+  condition = "AND"
+  paths = ['''^(docs|tasks)/.+\.md$''']
+  regexes = ['''^[0-9a-f]{40}$''']
+
+[[rules]]
+id = "generic-api-key"
+  [[rules.allowlists]]
+  description = "The name of an environment variable, not a value"
+  condition = "AND"
+  paths = ['''^tests/e2e/ing-003-real\.spec\.ts$''']
+  regexTarget = "line"
+  regexes = ['''process\.env\.ING003_E2E_SECRETS_FILE|ING003_E2E_SECRETS_FILE,''']

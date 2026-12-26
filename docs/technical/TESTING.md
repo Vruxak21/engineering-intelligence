@@ -12,7 +12,7 @@ Worker source and compiled entry points must handle SIGINT and SIGTERM, emit rea
 - **Worker shutdown guarantees**: Under active job processing (SIGINT/SIGTERM, source and compiled), pending retry, or injected cleanup failures, the worker stops accepting new jobs, executes `queue.close()`, `database.invalidateHeartbeat()`, and `database.close()` in order within a 4500 ms cleanup deadline (under the 5000 ms process exit bound), ignores repeated signals, and exits nonzero without emitting `"status":"ok"` on any failure or timeout.
 - **API readiness and shutdown guarantees**: `GET /ready` enforces a 3000 ms aggregate deadline with single-flight probe deduplication and bounded pools; required dependency failures return `503` while optional worker/Ollama failures do not. `GET /health` remains independent. API shutdown closes Fastify before closing readiness and database pools.
 - **Infrastructure test isolation**: `pnpm test:integration` acquires an exclusive lock (`.local/test-integration.lock`), rejects concurrent or unverified stale locks without touching active resources, allocates a unique Compose project name, dynamic loopback port, database, shadow database, `.local/test-<id>.env`, and `.local/test-data-<id>`, and removes only its own resources on completion or failure. Run `pnpm build` first: the two `compiled=true` drain cases start `apps/worker/dist/main.js` and fail with "Worker exited before readiness" in a checkout that has never been built.
-- **Platform limitations**: Current verification covers local macOS ARM64 (`linux/arm64` containers); Linux/AMD64 runtime execution, fresh remote-clone verification, full disaster recovery, and hosted CI remain pending or out of scope.
+- **Platform limitations**: Local verification covers macOS ARM64 (`linux/arm64` containers); hosted CI covers Linux/AMD64. Full disaster recovery remains out of scope.
 
 ## UI-001 frontend, adapter, and accessibility verification
 
@@ -214,10 +214,29 @@ It uses its own temporary storage root and clears connections before and after t
 | `tests/idx001-chunks.test.ts` | `pnpm test` | Coverage of every byte, limits, streaming fallback |
 | `tests/idx001-api.test.ts`, `tests/web/code-index.test.tsx` | `pnpm test`, `pnpm test:ui` | Routes, source reader, UI |
 | `tests/idx001-pipeline.test.ts` | `pnpm test:integration` | PostgreSQL, Git and the parser together: reuse, clean-up, races, crashes, shutdown, revisions |
-| `tests/integration-harness.test.ts` | `pnpm test` | Every database suite is in the lists of `pnpm test:integration` |
+| `tests/integration-harness.test.ts` | `pnpm test` | Every database suite is in one group of `scripts/integration-groups.mjs` and in the Vitest list, and every group has a CI job |
 | `tests/e2e/idx-001.spec.ts` | `pnpm test:e2e` | Keyboard, accessibility, inert source, revision links |
 | `verification/idx-001/` | By hand | Comparison with Go's, Java's and Python's own parsers |
 
 - `idx001-pipeline` needs `TEST_GIT_BINARY`, an absolute path to a patched Git. With another version it stops at once and names the version found and the ones accepted. Debian 13's Git 2.47.3 is not accepted.
 - `ANALYZE` in a test needs the tables' owner (`MIGRATION_DATABASE_URL`). For the application role it is skipped with a notice only.
 - Tests that interfere with a run hold its parser before a chosen file (`heldParser` in `tests/helpers/index-fixture.ts`). Do not rely on a run lasting long enough.
+
+## Hosted checks (CI-001)
+
+`.github/workflows/quality.yml` runs on every pull request, on pushes to `main` and by hand, on Ubuntu 24.04 x86-64:
+
+| Job | Runs |
+|---|---|
+| Quick checks | gitleaks on the new commits (the whole history when started by hand), setup check, types, lint, format, build, `pnpm test`, `pnpm test:ui`, and `pnpm audit` if a dependency file changed |
+| Browser tests | `pnpm test:e2e` with Chromium; results are kept for 7 days, on failure only |
+| Integration (`core`, `local-import`, `code-index`) | `pnpm test:integration --group <name>`, each on its own machine and database |
+| `gate` | Passes only if every job above succeeded |
+
+- `scripts/ci.mjs` holds the decisions, and `tests/ci-workflow.test.ts` tests them and the safety rules of both workflows.
+- **A new database suite** goes into a group in `scripts/integration-groups.mjs`. A new group also needs an entry in the matrix; a test fails if it is missing.
+- **Logs and results are public.** Use synthetic data and throw-away credentials only.
+- **A failure needs a cause.** Do not rerun until it passes, and do not raise a limit to hide it.
+- **Not covered:** macOS, Linux ARM64, other browsers, speed measurements, and the opt-in suites that need a real stack. `GIT_WORKFLOW.md` lists the changes that still need local checks.
+- **Package manager in tests:** a temporary workspace that starts `pnpm` must call `pinPackageManager` (`tests/helpers/pnpm-workspace.ts`). Without it, `pnpm` asks the npm registry about itself before it runs any script, and the test depends on the network (IDX1-R-03).
+- `.github/workflows/security.yml` runs `pnpm audit` and Trivy weekly. It fails on any known vulnerability in the dependencies, on a found secret, and on High or Critical vulnerabilities in a newly built PostgreSQL image. The known Dockerfile notes are only reported. GitHub can disable scheduled workflows after 60 days without repository activity.
