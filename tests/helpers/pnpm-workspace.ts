@@ -22,3 +22,6 @@ export function pinPackageManager(workspace: string): { unchanged(): boolean } {
   writeFileSync(path, content);
   return { unchanged: () => readFileSync(path, "utf8") === content };
 }
+
+/** Temporary: must fail the type check. */
+export const trial: number = "not a number";
