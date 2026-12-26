@@ -5,6 +5,7 @@ import {
   isLoopbackHost,
   MAX_PROXY_REQUEST_BYTES,
   proxyIdRoute,
+  proxySnapshotFileRoute,
   validateQuery,
 } from "../apps/web/lib/backend-proxy.ts";
 
@@ -296,5 +297,62 @@ describe("Next.js proxy forwarding", () => {
     });
     expect(files.status).toBe(400);
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("file routes of one snapshot (IDX-001)", () => {
+  const SNAPSHOT = "7f1c1f5e-3c55-4b8e-9d0a-1c2b3c4d5e6f";
+  const call = async (
+    params: { id: string; snapshotId: string; ordinal: string },
+    url = "http://127.0.0.1:3000/api/x",
+    headers: Record<string, string> = {},
+  ) => {
+    const upstream = okFetch();
+    vi.stubGlobal("fetch", upstream);
+    vi.stubEnv("API_PORT", "3001");
+    try {
+      const response = await proxySnapshotFileRoute("/content", ["from", "to"])(
+        request(url, { headers }),
+        { params: Promise.resolve(params) },
+      );
+      return {
+        status: response.status,
+        target: (upstream.mock.calls as unknown as string[][])[0]?.[0],
+      };
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  };
+  const good = { id: ID, snapshotId: SNAPSHOT.toUpperCase(), ordinal: "12" };
+
+  it("builds the backend path from checked identifiers only", async () => {
+    expect(await call(good, "http://127.0.0.1:3000/api/x?from=1&to=5")).toEqual(
+      {
+        status: 200,
+        target: `http://127.0.0.1:3001/repositories/${ID}/snapshots/${SNAPSHOT}/files/12/content?from=1&to=5`,
+      },
+    );
+    for (const bad of [
+      { ...good, id: "x" },
+      { ...good, snapshotId: "../../projects" },
+      { ...good, ordinal: "-1" },
+      { ...good, ordinal: "1/../2" },
+      { ...good, ordinal: "01" },
+      { ...good, ordinal: "2147483648" },
+    ])
+      expect(await call(bad)).toEqual({ status: 404, target: undefined });
+  });
+
+  it("applies the request guard and the query allowlist", async () => {
+    expect((await call(good, undefined, { host: "evil.example" })).status).toBe(
+      421,
+    );
+    expect(
+      (await call(good, undefined, { "sec-fetch-site": "cross-site" })).status,
+    ).toBe(403);
+    expect(
+      (await call(good, "http://127.0.0.1:3000/api/x?path=/etc")).status,
+    ).toBe(400);
   });
 });

@@ -46,6 +46,12 @@ import {
   useStatusAnnouncement,
 } from "@/components/repositories/live-updates";
 import {
+  IndexCard,
+  useRepositoryIndex,
+} from "@/components/repositories/index-status";
+import { SymbolBrowser } from "@/components/repositories/symbol-browser";
+import { sourceHref } from "@/lib/source-text";
+import {
   EXCLUSION_LABELS,
   formatBytes,
   formatFileCount,
@@ -226,6 +232,7 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
   return (
     <div className="space-y-6">
       <BackLink />
+      <LiveAnnouncer message={announcement} />
       <section aria-labelledby="repository-heading" className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
           <h1
@@ -412,6 +419,13 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
         </CardContent>
       </Card>
 
+      {snapshot && repository.status !== "deleting" ? (
+        <CodeIndex
+          key={snapshot.id}
+          repositoryId={repository.id}
+          snapshotId={snapshot.id}
+        />
+      ) : null}
       {snapshot ? (
         <FileTable
           repositoryId={repository.id}
@@ -419,7 +433,6 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
           onSnapshotChanged={() => load()}
         />
       ) : null}
-      <LiveAnnouncer message={announcement} />
 
       <DeleteRepositoryDialog
         open={deleteOpen}
@@ -431,6 +444,20 @@ export function RepositoryDetail({ repositoryId }: { repositoryId: string }) {
         }}
       />
     </div>
+  );
+}
+
+/** IDX-001: the index of the current snapshot, and the symbols once there are any. */
+function CodeIndex(props: { repositoryId: string; snapshotId: string }) {
+  const state = useRepositoryIndex(props.repositoryId, props.snapshotId);
+  const ready = state.index?.ready;
+  return (
+    <>
+      <IndexCard repositoryId={props.repositoryId} state={state} />
+      {ready ? (
+        <SymbolBrowser repositoryId={props.repositoryId} indexId={ready.id} />
+      ) : null}
+    </>
   );
 }
 
@@ -628,7 +655,20 @@ function FileTable({
               {files.map((file) => (
                 <tr key={file.ordinal}>
                   <td className="max-w-[32rem] px-3 py-1.5 font-mono break-all text-foreground">
-                    {file.path}
+                    {file.included ? (
+                      <Link
+                        href={sourceHref({
+                          repositoryId,
+                          snapshotId,
+                          ordinal: file.ordinal,
+                        })}
+                        className="text-primary-text hover:underline"
+                      >
+                        {file.path}
+                      </Link>
+                    ) : (
+                      file.path
+                    )}
                     {!file.pathUtf8 ? (
                       <span className="ml-2 font-sans text-xs text-muted-foreground">
                         (non-UTF-8 bytes shown as \xNN)

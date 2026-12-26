@@ -4,6 +4,7 @@ import { PrismaClient } from "../generated/prisma/client.ts";
 
 export * from "./repositories.ts";
 export * from "./import-sources.ts";
+export * from "./code-index.ts";
 export * from "./github-connections.ts";
 export * from "./local-sessions.ts";
 

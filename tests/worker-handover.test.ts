@@ -7,7 +7,11 @@ import {
   startRepositoryWorker,
   type RepositoryWorker,
 } from "../apps/worker/src/repository-worker.ts";
-import { importEnv, securityEnv } from "../packages/config/src/index.ts";
+import {
+  importEnv,
+  indexEnv,
+  securityEnv,
+} from "../packages/config/src/index.ts";
 import { createLocalStorage } from "../packages/storage/src/index.ts";
 
 /** The queue and the two store calls the worker's import handler can reach. */
@@ -27,6 +31,7 @@ vi.mock("../packages/queue/src/index.ts", async (original) => ({
       fake.importHandler = handler;
     },
     registerInspectWorker: async () => undefined,
+    registerIndexWorker: async () => undefined,
     registerDeleteWorker: async () => undefined,
     sendImport: async (id: string) => {
       fake.calls.push(`send ${id}`);
@@ -98,6 +103,7 @@ describe("import hand-over during a shutdown", () => {
         queueDatabaseUrl: "postgresql://nobody@127.0.0.1:1/none",
         storage: await createLocalStorage(join(directory, "data")),
         settings: importEnv({ GIT_BINARY: process.execPath }),
+        indexSettings: indexEnv({}),
         security: securityEnv({
           EI_CREDENTIAL_KEY_FILE: join(directory, "credentials.key"),
           EI_ACCESS_KEY_FILE: join(directory, "access.key"),

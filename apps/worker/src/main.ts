@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { isAbsolute, resolve } from "node:path";
 import {
   importEnv,
+  indexEnv,
   securityEnv,
   infrastructureEnv,
   requireDatabaseUrl,
@@ -104,6 +105,7 @@ async function initializeInfrastructure() {
     queueDatabaseUrl: requireDatabaseUrl(env, "QUEUE_DATABASE_URL"),
     storage,
     settings: importEnv(process.env),
+    indexSettings: indexEnv(process.env),
     security: securityEnv(process.env),
     repositoryRoot,
     workerId: instanceId,

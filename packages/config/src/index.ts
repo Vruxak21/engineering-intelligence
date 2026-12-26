@@ -236,6 +236,54 @@ export const importEnvSchema = z.object({
 
 export type ImportEnv = z.infer<typeof importEnvSchema>;
 
+const MIB = 1024 ** 2;
+
+/** IDX-001 (plan 5.4): limits of the code index. */
+export const indexEnvSchema = z
+  .object({
+    /** Larger files get line chunks and no symbols. */
+    INDEX_MAX_FILE_BYTES: positiveInteger
+      .min(1024)
+      .max(16 * MIB)
+      .default(MIB),
+    /** Time one file may take in the parser. */
+    INDEX_PARSE_TIMEOUT_MS: positiveInteger
+      .min(100)
+      .max(120_000)
+      .default(5_000),
+    /** WebAssembly memory of the parser. */
+    INDEX_MAX_PARSER_BYTES: positiveInteger
+      .min(64 * MIB)
+      .max(2048 * MIB)
+      .default(256 * MIB),
+    /** Resident memory at which the parser process is killed. */
+    INDEX_MAX_PROCESS_BYTES: positiveInteger
+      .min(256 * MIB)
+      .max(8192 * MIB)
+      .default(768 * MIB),
+    INDEX_MAX_SYMBOLS: positiveInteger.max(10_000_000).default(1_000_000),
+    INDEX_MAX_ATTEMPTS: positiveInteger.max(10).default(3),
+  })
+  .refine(
+    (env) =>
+      env.INDEX_MAX_PROCESS_BYTES >= env.INDEX_MAX_PARSER_BYTES + 256 * MIB,
+    {
+      message:
+        "INDEX_MAX_PROCESS_BYTES must be at least 256 MiB more than INDEX_MAX_PARSER_BYTES",
+    },
+  );
+
+export type IndexEnv = z.infer<typeof indexEnvSchema>;
+
+export function indexEnv(env: NodeJS.ProcessEnv): IndexEnv {
+  const values: Record<string, string> = {};
+  for (const key of Object.keys(indexEnvSchema.shape)) {
+    const value = env[key];
+    if (value !== undefined && value !== "") values[key] = value;
+  }
+  return indexEnvSchema.parse(values);
+}
+
 export function importEnv(env: NodeJS.ProcessEnv): ImportEnv {
   const cleaned: Record<string, string> = {};
   for (const key of Object.keys(importEnvSchema.shape)) {

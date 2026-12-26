@@ -13,7 +13,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { importEnv, securityEnv } from "../packages/config/src/index.ts";
+import {
+  importEnv,
+  indexEnv,
+  securityEnv,
+} from "../packages/config/src/index.ts";
 import {
   createGitHubConnectionStore,
   createRepositoryPool,
@@ -100,8 +104,8 @@ const gitVersion = parseGitVersion(execFileSync(GIT, ["--version"]).toString());
 if (!gitVersion || !isPatchedGitVersion(gitVersion))
   throw new Error("TEST_GIT_BINARY is not a patched Git release");
 
-// Own storage root: the harness EI_DATA_DIR belongs to the ING-001 pipeline suite, which
-// asserts that it claims fresh storage (F-03); sharing it would depend on file order.
+// Own storage root: a real worker of another suite may have claimed the harness's EI_DATA_DIR,
+// so sharing it would depend on file order.
 let DATA_ROOT = "";
 // Test-only token-shaped strings; none of them is a real credential.
 const TOKEN_A = `github_pat_${"P1pe".repeat(20)}`;
@@ -282,6 +286,7 @@ beforeAll(async () => {
       IMPORT_MIN_FREE_BYTES: "0",
       IMPORT_MAINTENANCE_INTERVAL_MS: "600000",
     }),
+    indexSettings: indexEnv({}),
     security: securityEnv({
       EI_TEST_MODE: "1",
       EI_TEST_GITHUB_API_ORIGIN: api.origin,

@@ -521,7 +521,10 @@ export function createGitRunner(options: GitRunnerOptions) {
         !isPatchedGitVersion(version) &&
         !options.allowUnpatchedGitForLocalFixtures
       )
-        throw new ImportError("git_unsupported");
+        throw new ImportError(
+          "git_unsupported",
+          `${version.major}.${version.minor}.${version.patch}`,
+        );
       return version;
     })();
     try {
@@ -749,6 +752,108 @@ export function createGitRunner(options: GitRunnerOptions) {
   }
 
   /**
+   * Streams `git cat-file --batch` for the given blobs, in the order asked for. Content is
+   * passed on in pieces as it arrives and never collected here. Only blob SHAs from the
+   * snapshot's own tree are requested; gitlink commit SHAs (which have no object here) must
+   * never be passed. Anything but exactly the requested blobs is an integrity error.
+   */
+  async function streamBlobs(
+    gitDir: string,
+    blobShas: readonly string[],
+    sink: {
+      /** Starts a blob. */
+      blob(sha: string, size: number): void;
+      data(piece: Buffer): void;
+      /** The current blob is complete. */
+      end(): void;
+    },
+    input: { signal?: AbortSignal; timeoutMs: number },
+  ): Promise<void> {
+    if (blobShas.length === 0) return;
+    for (const sha of blobShas)
+      if (!/^[0-9a-f]{40}$/.test(sha))
+        throw new ImportError("integrity_failed");
+
+    let pending: Buffer = Buffer.alloc(0);
+    /** Bytes left of the current blob, with the newline after it. */
+    let remaining: number | undefined;
+    let next = 0;
+    let protocolError = false;
+    // Unexpected output stops Git at once and nothing more is buffered (follow-up review).
+    const stop = new AbortController();
+    function failProtocol() {
+      protocolError = true;
+      pending = Buffer.alloc(0);
+      stop.abort(new ImportError("integrity_failed"));
+    }
+
+    function consume(chunk: Buffer) {
+      if (protocolError) return;
+      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+      while (pending.length > 0 && !protocolError) {
+        if (remaining === undefined) {
+          const newline = pending.indexOf(0x0a);
+          if (newline === -1) {
+            if (pending.length > 256) return failProtocol();
+            // Keep only the partial header, never a larger chunk it came from.
+            pending = Buffer.from(pending);
+            return;
+          }
+          const header = pending.subarray(0, newline).toString("latin1");
+          pending = pending.subarray(newline + 1);
+          const match = /^([0-9a-f]{40}) (blob) (\d+)$/.exec(header);
+          if (!match || match[1] !== blobShas[next]) return failProtocol();
+          next += 1;
+          remaining = Number(match[3]) + 1;
+          sink.blob(match[1]!, remaining - 1);
+        }
+        const take = Math.min(remaining, pending.length);
+        // The last byte is the newline Git adds, not content.
+        const content = Math.min(take, remaining - 1);
+        if (content > 0) sink.data(pending.subarray(0, content));
+        pending = pending.subarray(take);
+        remaining -= take;
+        if (remaining === 0) {
+          remaining = undefined;
+          sink.end();
+        }
+      }
+      if (pending.length === 0) pending = Buffer.alloc(0);
+    }
+
+    const result = await run(["cat-file", "--batch", "--buffer"], {
+      gitDir,
+      signal: input.signal
+        ? AbortSignal.any([input.signal, stop.signal])
+        : stop.signal,
+      timeoutMs: input.timeoutMs,
+      stdin: Buffer.from(`${blobShas.join("\n")}\n`, "latin1"),
+      collectStdout: false,
+      onStdout: (chunk) => {
+        try {
+          consume(chunk);
+        } catch (error) {
+          protocolError = true;
+          stop.abort(error);
+        }
+      },
+    }).catch((error: unknown) => {
+      if (protocolError && !input.signal?.aborted)
+        throw stop.signal.reason instanceof Error
+          ? stop.signal.reason
+          : new ImportError("integrity_failed");
+      return mapThrown(error);
+    });
+    if (
+      result.code !== 0 ||
+      protocolError ||
+      remaining !== undefined ||
+      next !== blobShas.length
+    )
+      throw new ImportError("integrity_failed");
+  }
+
+  /**
    * Streams `git cat-file --batch` and classifies each blob from at most its first
    * {@link MAX_SNIFF_BYTES}, as soon as the blob is complete. Only the classification is
    * kept, never the bytes, so memory does not grow with the number of blobs (review A-4).
@@ -766,90 +871,29 @@ export function createGitRunner(options: GitRunnerOptions) {
     },
   ): Promise<Map<string, T>> {
     const results = new Map<string, T>();
-    if (blobShas.length === 0) return results;
-    for (const sha of blobShas)
-      if (!/^[0-9a-f]{40}$/.test(sha))
-        throw new ImportError("integrity_failed");
-
-    let pending: Buffer = Buffer.alloc(0);
-    let current:
-      | {
-          sha: string;
-          size: number;
-          remaining: number;
-          prefix: Buffer;
-          kept: number;
-        }
-      | undefined;
-    let protocolError = false;
-    // Unexpected output stops Git at once and nothing more is buffered (follow-up review).
-    const stop = new AbortController();
-    function failProtocol() {
-      protocolError = true;
-      pending = Buffer.alloc(0);
-      stop.abort(new ImportError("integrity_failed"));
-    }
-
-    function consume(chunk: Buffer) {
-      if (protocolError) return;
-      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      while (pending.length > 0 && !protocolError) {
-        if (!current) {
-          const newline = pending.indexOf(0x0a);
-          if (newline === -1) {
-            if (pending.length > 256) return failProtocol();
-            // Keep only the partial header, never a larger chunk it came from.
-            pending = Buffer.from(pending);
-            return;
-          }
-          const header = pending.subarray(0, newline).toString("latin1");
-          pending = pending.subarray(newline + 1);
-          const match = /^([0-9a-f]{40}) (blob) (\d+)$/.exec(header);
-          if (!match) return failProtocol();
-          const size = Number(match[3]);
-          current = {
-            sha: match[1]!,
-            size,
-            remaining: size + 1,
-            // One reusable buffer of at most MAX_SNIFF_BYTES per blob in flight.
-            prefix: Buffer.allocUnsafe(Math.min(size, MAX_SNIFF_BYTES)),
-            kept: 0,
-          };
-        }
-        const take = Math.min(current.remaining, pending.length);
-        const piece = pending.subarray(0, take);
-        pending = pending.subarray(take);
-        current.remaining -= take;
-        if (current.kept < current.prefix.length)
-          current.kept += piece.copy(current.prefix, current.kept);
-        if (current.remaining === 0) {
-          results.set(
-            current.sha,
-            classify(current.prefix.subarray(0, current.kept)),
-          );
-          current = undefined;
-          input.onBlob?.(results.size);
-        }
-      }
-      if (pending.length === 0) pending = Buffer.alloc(0);
-    }
-
-    const result = await run(["cat-file", "--batch", "--buffer"], {
+    let sha = "";
+    // One reusable buffer of at most MAX_SNIFF_BYTES per blob in flight.
+    let prefix = Buffer.alloc(0);
+    let kept = 0;
+    await streamBlobs(
       gitDir,
-      signal: input.signal
-        ? AbortSignal.any([input.signal, stop.signal])
-        : stop.signal,
-      timeoutMs: input.timeoutMs,
-      stdin: Buffer.from(`${blobShas.join("\n")}\n`, "latin1"),
-      collectStdout: false,
-      onStdout: consume,
-    }).catch((error: unknown) => {
-      if (protocolError && !input.signal?.aborted)
-        throw new ImportError("integrity_failed");
-      return mapThrown(error);
-    });
-    if (result.code !== 0 || protocolError || current)
-      throw new ImportError("integrity_failed");
+      blobShas,
+      {
+        blob(current, size) {
+          sha = current;
+          prefix = Buffer.allocUnsafe(Math.min(size, MAX_SNIFF_BYTES));
+          kept = 0;
+        },
+        data(piece) {
+          if (kept < prefix.length) kept += piece.copy(prefix, kept);
+        },
+        end() {
+          results.set(sha, classify(prefix.subarray(0, kept)));
+          input.onBlob?.(results.size);
+        },
+      },
+      input,
+    );
     return results;
   }
 
@@ -1165,6 +1209,7 @@ export function createGitRunner(options: GitRunnerOptions) {
     isBareRepository,
     listTree,
     classifyBlobs,
+    streamBlobs,
     /** Exposed for tests: the exact arguments and environment used for every command. */
     describeInvocation: () => ({
       environment: { ...environment },

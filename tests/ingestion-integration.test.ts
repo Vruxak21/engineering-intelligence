@@ -55,6 +55,7 @@ if (
 
 let pool: ReturnType<typeof createRepositoryPool>;
 let store: RepositoryStore;
+const createdProjects: string[] = [];
 
 beforeAll(() => {
   pool = createRepositoryPool(databaseUrl, {
@@ -64,6 +65,13 @@ beforeAll(() => {
   store = createRepositoryStore(pool);
 });
 afterAll(async () => {
+  // Nothing may stay queued: the workers of later suites would try to clone these addresses.
+  await pool.query("DELETE FROM app.repositories WHERE project_id = ANY($1)", [
+    createdProjects,
+  ]);
+  await pool.query("DELETE FROM app.projects WHERE id = ANY($1)", [
+    createdProjects,
+  ]);
   await pool.end();
 });
 
@@ -73,6 +81,7 @@ const COMMIT_B = "b".repeat(40);
 async function newRepository() {
   const created = await store.createProject(`Project ${randomUUID()}`);
   if (!created.ok) throw new Error("project");
+  createdProjects.push(created.project.id);
   const name = `repo-${randomUUID().slice(0, 8)}`;
   const repo = await store.createRepositoryWithImport({
     projectId: created.project.id,
@@ -194,6 +203,7 @@ describe("race-safe job creation", () => {
   it("creates one repository per remote under concurrent requests", async () => {
     const created = await store.createProject(`Project ${randomUUID()}`);
     if (!created.ok) throw new Error("project");
+    createdProjects.push(created.project.id);
     const attempts = await Promise.all(
       Array.from({ length: 8 }, () =>
         store.createRepositoryWithImport({

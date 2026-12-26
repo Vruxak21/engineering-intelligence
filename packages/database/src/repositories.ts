@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
+import { insertQueuedIndex, supersedeIndexes } from "./code-index.ts";
 import { STORAGE_QUOTA_LOCK, STORAGE_USAGE_SQL } from "./import-sources.ts";
 
 /**
@@ -1197,6 +1198,7 @@ export function createRepositoryStore(pool: pg.Pool) {
          WHERE repository_id = $1 AND status IN ('queued', 'running')`,
         [repositoryId],
       );
+      await supersedeIndexes(client, repositoryId, null);
       return "accepted" as const;
     });
   }
@@ -1452,6 +1454,8 @@ export function createRepositoryStore(pool: pg.Pool) {
     previewChanged?: boolean | null;
     /** T3-02: refuse to publish past this instance-wide quota (checked under its lock). */
     maxStorageBytes?: number;
+    /** IDX-001: queue the new snapshot's index in the same transaction. */
+    index?: { indexerVersion: number; maxAttempts: number };
   }): Promise<
     "published" | "cancelled" | "deleting" | "lost" | "quota_exceeded"
   > {
@@ -1532,6 +1536,13 @@ export function createRepositoryStore(pool: pg.Pool) {
            default_branch = COALESCE($3, default_branch), updated_at = now() WHERE id = $1`,
         [input.repositoryId, input.snapshotId, input.refName],
       );
+      await supersedeIndexes(client, input.repositoryId, input.snapshotId);
+      if (input.index)
+        await insertQueuedIndex(client, {
+          snapshotId: input.snapshotId,
+          repositoryId: input.repositoryId,
+          ...input.index,
+        });
       await client.query(
         `UPDATE app.repository_imports SET status = 'succeeded', phase = 'done',
            progress_percent = 100, commit_sha = $2, snapshot_id = $3, unchanged = false,
@@ -1653,11 +1664,16 @@ export function createRepositoryStore(pool: pg.Pool) {
 
   // --------------------------------------------------------- snapshot leases
 
-  /** Leases can only be taken on a published snapshot of an active repository. */
+  /**
+   * Leases can be taken on the published snapshot of an active repository and, when asked
+   * for, on a superseded one that is not being pruned yet (IDX-001: a link to an earlier
+   * revision). Pruning takes a conflicting row lock before it looks for leases.
+   */
   async function acquireSnapshotLease(
     snapshotId: string,
     holder: string,
     ttlMs: number,
+    options: { superseded?: boolean } = {},
   ): Promise<string | null> {
     return transaction(async (client) => {
       // Repository row first, then the snapshot: the lock order publication and deletion
@@ -1673,9 +1689,9 @@ export function createRepositoryStore(pool: pg.Pool) {
       if (repository.rowCount !== 1) return null;
       const snapshot = await client.query(
         `SELECT id FROM app.repository_snapshots
-         WHERE id = $1 AND state = 'published'
+         WHERE id = $1 AND (state = 'published' OR ($2 AND state = 'superseded'))
          FOR SHARE`,
-        [snapshotId],
+        [snapshotId, options.superseded === true],
       );
       if (snapshot.rowCount !== 1) return null;
       const id = randomUUID();
@@ -1686,6 +1702,20 @@ export function createRepositoryStore(pool: pg.Pool) {
       );
       return id;
     });
+  }
+
+  /** Extends a lease that has not expired; false when it has and pruning may have begun. */
+  async function renewSnapshotLease(
+    leaseId: string,
+    ttlMs: number,
+  ): Promise<boolean> {
+    const result = await pool.query(
+      `UPDATE app.snapshot_leases
+       SET expires_at = now() + ($2::double precision * interval '1 millisecond')
+       WHERE id = $1 AND expires_at > now()`,
+      [leaseId, ttlMs],
+    );
+    return result.rowCount === 1;
   }
 
   async function releaseSnapshotLease(leaseId: string) {
@@ -1835,15 +1865,27 @@ export function createRepositoryStore(pool: pg.Pool) {
    * ones left by an interrupted earlier run).
    */
   async function claimPrunableSnapshots(graceMs: number) {
-    await pool.query(
-      `UPDATE app.repository_snapshots s SET state = 'pruning'
-       WHERE s.state = 'superseded'
-         AND s.superseded_at < now() - ($1::double precision * interval '1 millisecond')
-         AND NOT EXISTS (SELECT 1 FROM app.snapshot_leases l
-                         WHERE l.snapshot_id = s.id AND l.expires_at > now())
-         AND NOT EXISTS (SELECT 1 FROM app.repositories r WHERE r.current_snapshot_id = s.id)`,
-      [graceMs],
-    );
+    await transaction(async (client) => {
+      // IDX-001: superseded snapshots can be leased too, so candidates are locked first (a
+      // lease being taken holds a share lock) and leases are looked for in a new statement,
+      // which sees every one that was committed before the lock.
+      const candidates = await client.query(
+        `SELECT id FROM app.repository_snapshots
+         WHERE state = 'superseded'
+           AND superseded_at < now() - ($1::double precision * interval '1 millisecond')
+         FOR UPDATE SKIP LOCKED`,
+        [graceMs],
+      );
+      if (candidates.rowCount === 0) return;
+      await client.query(
+        `UPDATE app.repository_snapshots s SET state = 'pruning'
+         WHERE s.id = ANY($1::uuid[])
+           AND NOT EXISTS (SELECT 1 FROM app.snapshot_leases l
+                           WHERE l.snapshot_id = s.id AND l.expires_at > now())
+           AND NOT EXISTS (SELECT 1 FROM app.repositories r WHERE r.current_snapshot_id = s.id)`,
+        [candidates.rows.map((row) => row.id)],
+      );
+    });
     await pool.query(
       "DELETE FROM app.snapshot_leases WHERE expires_at <= now()",
     );
@@ -2054,6 +2096,7 @@ export function createRepositoryStore(pool: pg.Pool) {
     requeueImport,
     deleteSnapshotRow,
     acquireSnapshotLease,
+    renewSnapshotLease,
     releaseSnapshotLease,
     reconcileStaleImports,
     listImportsToEnqueue,

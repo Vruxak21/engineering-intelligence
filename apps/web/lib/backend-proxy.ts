@@ -1,6 +1,9 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { readBoundedText, resolveApiOrigin, type ApiEnv } from "./api-client";
+import { isOrdinal, isUuid } from "./identifiers";
+
+export { isUuid };
 
 /**
  * Same-origin proxy from the browser to the loopback Fastify API (ING-001).
@@ -20,7 +23,6 @@ export const MAX_PROXY_REQUEST_BYTES = 16 * 1024;
 export const MAX_PROXY_RESPONSE_BYTES = 1024 * 1024;
 const PROXY_TIMEOUT_MS = 10_000;
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_STORE = { "cache-control": "no-store, max-age=0" } as const;
 
 /**
@@ -63,10 +65,6 @@ export function sessionsFromRequest(request: Request): string[] {
 export function bindingFromRequest(request: Request): string | null {
   const value = request.headers.get(BINDING_HEADER);
   return value && SESSION_HALF.test(value) ? value : null;
-}
-
-export function isUuid(value: string) {
-  return UUID.test(value);
 }
 
 export function isLoopbackHost(host: string | null): boolean {
@@ -363,6 +361,7 @@ export function proxyIdRoute(
   method: ProxyOptions["method"],
   buildPath: (id: string) => string,
   queryKeys: readonly string[] = [],
+  maxQueryValueLength?: number,
 ) {
   return async (request: Request, context: RouteContext) => {
     const guard = guardRequest(request, {
@@ -375,6 +374,31 @@ export function proxyIdRoute(
     return handleProxyRequest(request, {
       method,
       path: buildPath(id.id),
+      allowedQuery: queryKeys,
+      maxQueryValueLength,
+    });
+  };
+}
+
+/** IDX-001: builds a GET handler for one file of one snapshot; every identifier is checked. */
+export function proxySnapshotFileRoute(
+  suffix: "" | "/content" = "",
+  queryKeys: readonly string[] = [],
+) {
+  return async (
+    request: Request,
+    context: {
+      params: Promise<{ id: string; snapshotId: string; ordinal: string }>;
+    },
+  ) => {
+    const guard = guardRequest(request, { mutation: false, jsonBody: false });
+    if (!guard.ok) return guard.response;
+    const { id, snapshotId, ordinal } = await context.params;
+    if (!isUuid(id) || !isUuid(snapshotId) || !isOrdinal(ordinal))
+      return proxyError(404, "not_found", "The resource was not found.");
+    return handleProxyRequest(request, {
+      method: "GET",
+      path: `/repositories/${id.toLowerCase()}/snapshots/${snapshotId.toLowerCase()}/files/${ordinal}${suffix}`,
       allowedQuery: queryKeys,
     });
   };

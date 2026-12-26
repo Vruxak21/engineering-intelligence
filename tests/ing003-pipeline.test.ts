@@ -23,7 +23,11 @@ import { join } from "node:path";
 import { constants as zlibConstants, deflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../apps/api/src/app.ts";
-import { importEnv, securityEnv } from "../packages/config/src/index.ts";
+import {
+  importEnv,
+  indexEnv,
+  securityEnv,
+} from "../packages/config/src/index.ts";
 import {
   createImportSourceStore,
   createRepositoryPool,
@@ -116,6 +120,13 @@ if (!gitVersion || !isPatchedGitVersion(gitVersion))
 const SENTINEL = `REVFOLIO-SENTINEL-${randomUUID()}`;
 const MiB = 1024 * 1024;
 
+/**
+ * This suite's own temporary directory. Everything Revfolio or an archive entry that
+ * escapes would create lands in it, and nothing of other programs: the test that watches it
+ * for new entries can therefore be strict (IDX1-R-02).
+ */
+let privateTmp = "";
+const systemTmp = process.env.TMPDIR;
 let base = "";
 let LOCAL_ROOT = "";
 let OUTSIDE = "";
@@ -503,6 +514,7 @@ async function startWorker(
       IMPORT_STALE_MS: "10000",
       ...settings,
     }),
+    indexSettings: indexEnv({}),
     security: securityEnv({
       EI_CREDENTIAL_KEY_FILE: join(keysRoot, "secrets", "credentials.key"),
       EI_ACCESS_KEY_FILE: join(keysRoot, "secrets", "access.key"),
@@ -562,6 +574,10 @@ beforeAll(async () => {
       console[method] = original;
     });
   }
+  privateTmp = await realpath(await mkdtemp(join(tmpdir(), "ei-ing003-tmp-")));
+  // Read by os.tmpdir() at every call. Git and the parser get an environment of their own
+  // without it; neither is told of the system's folder.
+  process.env.TMPDIR = privateTmp;
   base = await realpath(await mkdtemp(join(tmpdir(), "ei-ing003-")));
   LOCAL_ROOT = join(base, "root");
   OUTSIDE = join(base, "outside");
@@ -653,6 +669,9 @@ afterAll(async () => {
     spawnSync("/bin/chmod", ["-R", "u+rwx", base]);
     await rm(base, { recursive: true, force: true });
   }
+  if (systemTmp === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = systemTmp;
+  if (privateTmp) await rm(privateTmp, { recursive: true, force: true });
   if (process.env.ING_MEASUREMENTS_FILE)
     await writeFile(
       process.env.ING_MEASUREMENTS_FILE,
@@ -1494,7 +1513,8 @@ describe("ING-003 hostile archive corpus (Z02, Z07)", () => {
   it("rejects or excludes every construction, creates nothing outside storage and runs nothing", async () => {
     const cases = corpus();
     expect(cases.length).toBeGreaterThanOrEqual(40);
-    const tmpBefore = new Set(await readdir(tmpdir()));
+    expect(tmpdir()).toBe(privateTmp);
+    const tmpBefore = new Set(await readdir(privateTmp));
     // Earlier tests may have left archives (see the C03 orphan finding); judge only new ones.
     const uploadsBefore = new Set(
       await filesUnder(join(DATA_ROOT, "repositories", "uploads")),
@@ -1593,7 +1613,7 @@ describe("ING-003 hostile archive corpus (Z02, Z07)", () => {
     expect(live.rows).toHaveLength(uploads.length);
     for (const row of live.rows)
       expect(["received", "inspecting", "ready"]).toContain(row.status);
-    const tmpAfter = (await readdir(tmpdir())).filter(
+    const tmpAfter = (await readdir(privateTmp)).filter(
       (name) => !tmpBefore.has(name),
     );
     measurements.z02NewTmpEntries = tmpAfter;

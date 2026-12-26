@@ -95,6 +95,21 @@ See [ADR 0009](../decisions/0009-zip-and-local-import.md). Repositories now have
 - `/repositories` has a four-way source switch: Public, Private, ZIP and Local (`components/repositories/source-import.tsx`). The ZIP and Local panels show the preview, a pattern editor that forces a new preview, a branch picker and the history mode.
 - Repository pages show source badges ("Source snapshot · no Git history"). They hide GitHub links for other providers, edit patterns for the next import, and re-import an archive from a new upload.
 
+## Code index (IDX-001)
+
+See [ADR 0010](../decisions/0010-code-index.md).
+
+**Flow:** publishing a snapshot queues a row in `app.snapshot_indexes` → the worker's `snapshot.index` job claims it, takes a snapshot lease, and links files whose content is already known → the rest is streamed from the Git object store to the parser process → results are stored in batches → one transaction makes the index visible.
+
+- `packages/indexing`:
+  - `parser-supervisor.ts` starts, limits and kills the parser process (`parser-process.ts`), and `result-check.ts` checks its answers;
+  - `languages/*.ts` hold the rules per language, `walk.ts` the single pass over a tree;
+  - `chunks.ts` splits files, by structure or by lines; `file-index.ts` builds what is stored;
+  - `index-job.ts` runs one index.
+- `packages/database/src/code-index.ts`: claims, batches, publication, clean-up, search and file lookups.
+- `apps/api/src/index-routes.ts` serves status, symbols and outlines. `source-reader.ts` reads lines of a blob through the Git runner, under a lease.
+- `apps/web/components/repositories/`: `index-status.tsx`, `symbol-browser.tsx`, `file-view.tsx`. `lib/source-text.ts` makes hidden characters visible and builds links that contain the snapshot id.
+
 ## Planned data flows (Phase 04+)
 Import validates source, authenticates with least privilege, fetches Git objects without executing project code, parses supported files, stores content-addressed chunks and revision mappings, builds indexes, then publishes ready revision. Poll refs with backoff; compare old/new SHA; update changed/deleted files, preserve history per policy, publish atomically. Chat authorizes sources before hybrid search; query planner uses keyword/vector/Git/graph tools as needed; cite immutable SHA/path/line or transcript time. Local model default; optional external provider only with informed authorization.
 

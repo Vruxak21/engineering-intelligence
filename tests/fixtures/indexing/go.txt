@@ -1,0 +1,44 @@
+package sample
+
+import (
+	"fmt"
+	str "strings"
+	. "math"
+	_ "embed"
+)
+
+const Answer, hidden = 42, 1
+
+const (
+	First = iota
+	_
+	second
+)
+
+var Global = 1
+
+// Point is a point.
+type Point struct {
+	X, Y int
+}
+
+type Shape interface {
+	Area() float64
+	fmt.Stringer
+}
+
+type (
+	ID    int
+	Alias = string
+)
+
+type List[T any] struct{ items []T }
+
+func New(x int) (*Point, error) {
+	type local struct{}
+	return nil, nil
+}
+
+func (p *Point) Move(dx int) {}
+func (List[T]) len() int { return 0 }
+func Émile() {}

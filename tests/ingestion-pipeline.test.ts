@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { execFileSync, fork, spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdtemp, readdir, readFile, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -36,12 +37,12 @@ import {
   type StorageGuards,
 } from "../packages/ingestion/src/index.ts";
 import { createGitFixture, type GitFixture } from "./helpers/git-fixture.ts";
+import { removeTree } from "./helpers/remove-tree.ts";
 
 /**
  * Full ING-001 pipeline against the isolated integration harness: the real PostgreSQL
  * store (as the least-privilege ei_app role), real pg-boss queues (as ei_queue), a patched
- * Git binary, invocation-owned storage under the harness's EI_DATA_DIR and local fixture
- * remotes. The production worker accepts only canonical GitHub remotes, so this suite wires
+ * Git binary, a temporary storage folder of its own and local fixture remotes. The production worker accepts only canonical GitHub remotes, so this suite wires
  * the same handlers the worker registers, with the test-only fixture remote mapping.
  */
 
@@ -88,7 +89,9 @@ const gitVersion = parseGitVersion(execFileSync(GIT, ["--version"]).toString());
 if (!gitVersion || !isPatchedGitVersion(gitVersion))
   throw new Error("TEST_GIT_BINARY is not a patched Git release");
 
-const DATA_ROOT = resolve(process.env.EI_DATA_DIR ?? "");
+// Its own folder: other suites start real workers on the harness's EI_DATA_DIR, and whichever
+// came first would claim it (F-03; review finding R-01).
+const DATA_ROOT = await mkdtemp(join(tmpdir(), "ei-ing001-data-"));
 const STALE_MS = 3000;
 const CLONE_BLOB_COUNT = 12;
 const CLONE_BLOB_BYTES = 16 * 1024 * 1024;
@@ -381,6 +384,7 @@ afterAll(async () => {
   // Fixture roots live in the OS temp directory and were created by this suite.
   for (const fixture of [small, large])
     if (fixture) spawnSync("rm", ["-rf", fixture.root]);
+  await removeTree(DATA_ROOT);
   const summary = JSON.stringify({ measurements, outcomes: [...outcomes] });
   console.info(`ING-001 pipeline ${summary}`);
   // Optional: the testing report records these measurements from a file outside the repo.
@@ -401,7 +405,7 @@ describe("ING-001 pipeline (PostgreSQL, pg-boss, patched Git)", () => {
     expect(installationId).toMatch(/^[0-9a-f-]{36}$/);
     expect(identity!.databaseOid).toMatch(/^[0-9]+$/);
     expect(identity!.clusterId).toMatch(/^[0-9]+$/);
-    // The harness data directory starts with only git-home and tmp, so it is claimed once.
+    // A new storage folder starts with only git-home and tmp, so it is claimed once.
     expect(await guards.ownership()).toEqual({
       state: "claimed",
       installationId,

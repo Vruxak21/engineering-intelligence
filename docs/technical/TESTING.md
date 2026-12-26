@@ -204,3 +204,20 @@ It uses its own temporary storage root and clears connections before and after t
 - checks identity and the expiry header; REST and Git isolation against the denied repository; a read-only probe of the push endpoint; and an authenticated import, re-import and no-trace checks;
 - prints only booleans, counts, statuses and error codes;
 - step-by-step instructions are in `docs/reports/ING-002-testing.md`, section 9.
+
+## IDX-001 suites
+
+| Suite | Runs in | Covers |
+|---|---|---|
+| `tests/idx001-parser-process.test.ts` | `pnpm test` | Framing, answer checks, sandbox reach, limits, crashes, cancellation, 37 hostile files |
+| `tests/idx001-extraction.test.ts` | `pnpm test` | Labelled fixtures (`tests/fixtures/indexing`), byte ranges, export flags, damaged files, Python around syntax errors, detection, comparison with the TypeScript compiler on this repository |
+| `tests/idx001-chunks.test.ts` | `pnpm test` | Coverage of every byte, limits, streaming fallback |
+| `tests/idx001-api.test.ts`, `tests/web/code-index.test.tsx` | `pnpm test`, `pnpm test:ui` | Routes, source reader, UI |
+| `tests/idx001-pipeline.test.ts` | `pnpm test:integration` | PostgreSQL, Git and the parser together: reuse, clean-up, races, crashes, shutdown, revisions |
+| `tests/integration-harness.test.ts` | `pnpm test` | Every database suite is in the lists of `pnpm test:integration` |
+| `tests/e2e/idx-001.spec.ts` | `pnpm test:e2e` | Keyboard, accessibility, inert source, revision links |
+| `verification/idx-001/` | By hand | Comparison with Go's, Java's and Python's own parsers |
+
+- `idx001-pipeline` needs `TEST_GIT_BINARY`, an absolute path to a patched Git. With another version it stops at once and names the version found and the ones accepted. Debian 13's Git 2.47.3 is not accepted.
+- `ANALYZE` in a test needs the tables' owner (`MIGRATION_DATABASE_URL`). For the application role it is skipped with a notice only.
+- Tests that interfere with a run hold its parser before a chosen file (`heldParser` in `tests/helpers/index-fixture.ts`). Do not rely on a run lasting long enough.

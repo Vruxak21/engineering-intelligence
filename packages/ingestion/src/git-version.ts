@@ -1,3 +1,6 @@
+import { accessSync, constants } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
+
 /**
  * Minimum Git client policy.
  *
@@ -51,4 +54,23 @@ export function isPatchedGitVersion(version: GitVersion) {
   const fixedPatch = GIT_FIXED_PATCH_BY_MINOR[version.minor];
   if (fixedPatch === undefined) return false;
   return version.patch >= fixedPatch;
+}
+
+/** Resolves the Git binary: explicit GIT_BINARY, else the first `git` on PATH. */
+export function resolveGitBinary(
+  configured: string | undefined,
+  pathValue = process.env.PATH ?? "",
+): string | undefined {
+  if (configured) return configured;
+  for (const directory of pathValue.split(delimiter)) {
+    if (!directory || !isAbsolute(directory)) continue;
+    const candidate = join(directory, "git");
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // Try the next PATH entry.
+    }
+  }
+  return undefined;
 }

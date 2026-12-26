@@ -170,6 +170,7 @@ export type ImportJobStore = {
     storedBytes?: number | null;
     previewChanged?: boolean | null;
     maxStorageBytes?: number;
+    index?: { indexerVersion: number; maxAttempts: number };
   }): Promise<
     "published" | "cancelled" | "deleting" | "lost" | "quota_exceeded"
   >;
@@ -302,6 +303,8 @@ export type ImportJobDependencies = {
   /** ING-003: the start-up isolation probe's verdict for Git-backed local imports. */
   localGitSafe?: boolean;
   heartbeatIntervalMs?: number;
+  /** IDX-001: publication queues the new snapshot's index in its own transaction. */
+  index?: { indexerVersion: number; maxAttempts: number };
   shutdownSignal?: AbortSignal;
   /**
    * Review DB-3: called once a shutdown has requeued the import (its attempt given back),
@@ -1154,6 +1157,7 @@ export async function runRepositoryImport(
       storedBytes,
       previewChanged: git ? null : acquired.previewChanged,
       maxStorageBytes: deps.limits.maxStorageBytes,
+      ...(deps.index ? { index: deps.index } : {}),
     });
     publishUncertain = false;
     if (published === "published") {

@@ -168,7 +168,8 @@ export function clearSessionBinding() {
 export function redirectToUnlock() {
   if (typeof window === "undefined") return;
   if (window.location.pathname === "/unlock") return;
-  const next = `${window.location.pathname}${window.location.search}`;
+  // With the fragment: a link to source lines comes back to them.
+  const next = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   window.location.assign(`/unlock?next=${encodeURIComponent(next)}`);
 }
 
@@ -757,3 +758,247 @@ export function parsePatternText(text: string) {
     .filter(Boolean)
     .slice(0, 100);
 }
+
+// ------------------------------------------------------------------ IDX-001
+
+export type IndexStatus =
+  | "queued"
+  | "running"
+  | "cancel_requested"
+  | "ready"
+  | "failed"
+  | "cancelled"
+  | "superseded";
+
+export type IndexSummary = {
+  id: string;
+  snapshotId: string;
+  indexerVersion: number;
+  status: IndexStatus;
+  phase: "queued" | "preparing" | "indexing" | "publishing" | "done";
+  filesTotal: number;
+  filesDone: number;
+  filesReused: number;
+  filesParsed: number;
+  filesPartial: number;
+  filesFallback: number;
+  symbolCount: number;
+  chunkCount: number;
+  attempt: number;
+  maxAttempts: number;
+  errorCode: string | null;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+export type RepositoryIndex = {
+  snapshotId: string | null;
+  indexerVersion: number;
+  /** The index in use was made by an older indexer. */
+  outdated: boolean;
+  latest: IndexSummary | null;
+  ready: IndexSummary | null;
+  languages: Array<{
+    grammar: string | null;
+    status: "parsed" | "partial" | "fallback";
+    reason: string | null;
+    files: number;
+    symbols: number;
+  }>;
+};
+
+export type SymbolResult = {
+  ordinal: number;
+  name: string;
+  qualifiedName: string;
+  kind: string;
+  signature: string;
+  exported: boolean | null;
+  startLine: number;
+  endLine: number;
+  /**
+   * A syntax error lies inside: lines, parent, kind and export flag are approximate. False is
+   * no guarantee in a file whose status is "partial".
+   */
+  uncertain: boolean;
+  file: { ordinal: number; path: string; status: "parsed" | "partial" };
+  language: string | null;
+};
+
+export type SnapshotFileInfo = {
+  snapshot: {
+    id: string;
+    commitSha: string | null;
+    refName: string | null;
+    treeSha: string | null;
+    publishedAt: string | null;
+  };
+  /** False once a later import replaced this snapshot. */
+  current: boolean;
+  file: {
+    ordinal: number;
+    path: string;
+    language: string | null;
+    sizeBytes: number;
+    objectSha: string;
+  };
+};
+
+export type FileAnalysis = {
+  outdated: boolean;
+  grammar: string | null;
+  status: "parsed" | "partial" | "fallback";
+  reason: string | null;
+  lineCount: number;
+  chunkCount: number;
+  symbolTotal: number;
+  moduleRefTotal: number;
+  symbols: Array<{
+    ordinal: number;
+    parent: number | null;
+    kind: string;
+    name: string;
+    qualifiedName: string;
+    signature: string;
+    exported: boolean | null;
+    startLine: number;
+    endLine: number;
+    /** See {@link SymbolResult}. */
+    uncertain: boolean;
+  }>;
+  moduleRefs: Array<{
+    kind: "import" | "export" | "reexport";
+    module: string | null;
+    names: Array<{ name: string; alias?: string }>;
+    isDefault: boolean;
+    isNamespace: boolean;
+    typeOnly: boolean;
+    startLine: number;
+    endLine: number;
+  }>;
+};
+
+export type SourceContent = {
+  from: number;
+  lines: string[];
+  lineCount: number | null;
+  cut: boolean;
+  replaced: boolean;
+};
+
+export const GRAMMAR_LABELS: Record<string, string> = {
+  typescript: "TypeScript",
+  tsx: "TSX",
+  javascript: "JavaScript",
+  python: "Python",
+  go: "Go",
+  java: "Java",
+};
+
+/** What readers are told wherever the parser met a syntax error (owner decision on P03). */
+export const PARTIAL_NOTICE =
+  "Symbols may be missing. The lines, parent, kind and export flag of any symbol, import or export here can be wrong, and those marked approximate are the most doubtful. The source itself is exact.";
+export const OUTDATED_NOTICE =
+  "These results were made by an older version of the indexer and can have errors it no longer makes.";
+
+export const SYMBOL_KINDS = [
+  "function",
+  "method",
+  "constructor",
+  "class",
+  "interface",
+  "type",
+  "enum",
+  "struct",
+  "module",
+  "constant",
+] as const;
+
+/** Why a file has no symbols. */
+export const FALLBACK_LABELS: Record<string, string> = {
+  unsupported_language: "language not analysed",
+  too_large: "too large to analyse",
+  not_utf8: "not valid UTF-8",
+  timeout: "analysis took too long",
+  memory_limit: "analysis needed too much memory",
+  parser_crashed: "the parser failed on it",
+  result_too_large: "too many declarations",
+  symbol_quota: "the repository's symbol limit was reached",
+};
+
+export const INDEX_ERROR_LABELS: Record<string, string> = {
+  worker_lost: "The worker stopped unexpectedly.",
+  parser_unavailable: "The parser could not be started.",
+  integrity_failed: "The stored snapshot is damaged. Import it again.",
+  snapshot_unavailable: "The stored snapshot is missing. Import it again.",
+  storage_unverified:
+    "The repository storage could not be verified. See SETUP.md, Repository storage ownership.",
+  git_unavailable: "Git is not available to the worker.",
+  git_unsupported:
+    "The installed Git version has known security vulnerabilities. Install Git 2.56.1 or a patched backport, set GIT_BINARY if needed, restart the worker and index again.",
+  internal: "An unexpected error occurred.",
+};
+
+export function isIndexActive(status: IndexStatus | undefined) {
+  return (
+    status === "queued" || status === "running" || status === "cancel_requested"
+  );
+}
+
+const filePath = (repositoryId: string, snapshotId: string, ordinal: number) =>
+  `/api/repositories/${id(repositoryId)}/snapshots/${id(snapshotId)}/files/${ordinal}`;
+
+export const indexClient = {
+  getIndex: (repositoryId: string, signal?: AbortSignal) =>
+    request<RepositoryIndex>(`/api/repositories/${id(repositoryId)}/index`, {
+      signal,
+    }),
+  requestIndex: (repositoryId: string) =>
+    request<{ indexId: string }>(
+      `/api/repositories/${id(repositoryId)}/index`,
+      { method: "POST", body: {} },
+    ),
+  cancelIndex: (indexId: string) =>
+    request<{ status: string }>(`/api/indexes/${id(indexId)}/cancel`, {
+      method: "POST",
+      body: {},
+    }),
+  searchSymbols: (
+    repositoryId: string,
+    options: { q: string; kind?: string; language?: string; cursor?: string },
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams({ q: options.q });
+    if (options.kind) query.set("kind", options.kind);
+    if (options.language) query.set("language", options.language);
+    if (options.cursor) query.set("cursor", options.cursor);
+    return request<{
+      snapshotId: string;
+      outdated: boolean;
+      symbols: SymbolResult[];
+      nextCursor: string | null;
+    }>(`/api/repositories/${id(repositoryId)}/symbols?${query}`, { signal });
+  },
+  getFile: (
+    repositoryId: string,
+    snapshotId: string,
+    ordinal: number,
+    signal?: AbortSignal,
+  ) =>
+    request<SnapshotFileInfo & { analysis: FileAnalysis | null }>(
+      filePath(repositoryId, snapshotId, ordinal),
+      { signal },
+    ),
+  getContent: (
+    repositoryId: string,
+    snapshotId: string,
+    ordinal: number,
+    range: { from: number; to: number },
+    signal?: AbortSignal,
+  ) =>
+    request<SnapshotFileInfo & { content: SourceContent }>(
+      `${filePath(repositoryId, snapshotId, ordinal)}/content?from=${range.from}&to=${range.to}`,
+      { signal },
+    ),
+};

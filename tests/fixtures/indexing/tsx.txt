@@ -1,0 +1,9 @@
+import { useState } from "react";
+type Props = { name: string };
+export function Hello({ name }: Props) {
+  const [count, setCount] = useState(0);
+  const click = () => setCount(count + 1);
+  return <button onClick={click}>Hi {name}</button>;
+}
+export const Memo = memo(Hello);
+export const Row = <T,>(props: { item: T }) => <li>{String(props.item)}</li>;

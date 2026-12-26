@@ -9,6 +9,7 @@ import {
   registerSourceRoutes,
   type SourceRouteOptions,
 } from "./source-routes.ts";
+import { registerIndexRoutes, type IndexRouteOptions } from "./index-routes.ts";
 import { registerCredentialGuard } from "./credential-guard.ts";
 import {
   registerGitHubRoutes,
@@ -41,6 +42,8 @@ export function createApp(
     github?: GitHubRouteOptions;
     /** ING-003: archive uploads, local folders and imports from them. */
     sources?: SourceRouteOptions;
+    /** IDX-001: index status, symbol search and source of indexed files. */
+    index?: IndexRouteOptions;
   } = {},
 ) {
   const app = Fastify({
@@ -54,6 +57,7 @@ export function createApp(
   if (options.repositories) registerRepositoryRoutes(app, options.repositories);
   if (options.github) registerGitHubRoutes(app, options.github);
   if (options.sources) registerSourceRoutes(app, options.sources);
+  if (options.index) registerIndexRoutes(app, options.index);
   app.addSchema({
     $id: "liveness",
     type: "object",

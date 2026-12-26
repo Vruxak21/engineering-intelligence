@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { accessSync, constants } from "node:fs";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import type { ImportEnv, SecurityEnv } from "@local/config";
+import { dirname, isAbsolute, resolve } from "node:path";
+import type { ImportEnv, IndexEnv, SecurityEnv } from "@local/config";
 import {
+  createCodeIndexStore,
   createGitHubConnectionStore,
   createImportSourceStore,
   createRepositoryPool,
@@ -32,7 +32,17 @@ import {
   releaseSourceArchives,
   uploadPath,
   type LocalSourceAccess,
+  resolveGitBinary,
+  GIT_MINIMUM_DESCRIPTION,
+  ImportError,
+  snapshotDirectory,
 } from "@local/ingestion";
+import {
+  createParserSupervisor,
+  INDEXER_VERSION,
+  runSnapshotIndex,
+  type IndexJobDependencies,
+} from "@local/indexing";
 import {
   createRepositoryJobQueue,
   type RepositoryJobQueue,
@@ -48,29 +58,21 @@ import { loadSecretFile, type LocalStorage } from "@local/storage";
  */
 export const SHUTDOWN_HANDLER_GRACE_MS = 2_500;
 export const SHUTDOWN_QUEUE_STOP_MS = 1_000;
-
-/** Resolves the Git binary: explicit GIT_BINARY, else the first `git` on PATH. */
-export function resolveGitBinary(
-  configured: string | undefined,
-  pathValue = process.env.PATH ?? "",
-): string | undefined {
-  if (configured) return configured;
-  for (const directory of pathValue.split(delimiter)) {
-    if (!directory || !isAbsolute(directory)) continue;
-    const candidate = join(directory, "git");
-    try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // Try the next PATH entry.
-    }
-  }
-  return undefined;
-}
+/** An index that failed for a reason outside the snapshot is tried again after this long. */
+const RETRY_FAILED_INDEXES_MS = 60 * 60_000;
 
 function log(event: Record<string, string | number | boolean>) {
   console.info(JSON.stringify({ service: "worker", ...event }));
 }
+
+/** IDX-001: stored results removed per transaction. */
+const CLEAN_UP_BATCH = 500;
+
+const pickLeases = (store: RepositoryStore) => ({
+  acquireSnapshotLease: store.acquireSnapshotLease,
+  renewSnapshotLease: store.renewSnapshotLease,
+  releaseSnapshotLease: store.releaseSnapshotLease,
+});
 
 /** Sends an import's replacement job during a shutdown; false when that did not succeed. */
 export async function handOverImport(
@@ -104,6 +106,8 @@ export async function startRepositoryWorker(input: {
   queueDatabaseUrl: string;
   storage: LocalStorage;
   settings: ImportEnv;
+  /** IDX-001: limits of the code index. */
+  indexSettings: IndexEnv;
   /** ING-002: key-file location and test-only endpoints. */
   security: SecurityEnv;
   /** Base for relative key-file paths (the repository root). */
@@ -111,13 +115,19 @@ export async function startRepositoryWorker(input: {
   workerId: string;
   isStopped: () => boolean;
 }): Promise<RepositoryWorker> {
-  const { settings, storage } = input;
+  const { settings, indexSettings, storage } = input;
   const pool = createRepositoryPool(input.databaseUrl, {
     max: Math.max(3, settings.IMPORT_CONCURRENCY + 2),
     statementTimeoutMs: 120_000,
   });
   const store: RepositoryStore = createRepositoryStore(pool);
   const connections = createGitHubConnectionStore(pool);
+  const codeIndex = createCodeIndexStore(pool);
+  /** What a new snapshot's index is queued with. */
+  const indexRequest = {
+    indexerVersion: INDEXER_VERSION,
+    maxAttempts: indexSettings.INDEX_MAX_ATTEMPTS,
+  };
   const { security } = input;
   const credentialKeyPath = isAbsolute(security.credentialKeyFile)
     ? security.credentialKeyFile
@@ -145,6 +155,7 @@ export async function startRepositoryWorker(input: {
   let startupProcessGuard: string | undefined;
   const sources = createImportSourceStore(pool);
   let startupLocal: Record<string, string | number | boolean> | undefined;
+  let startupGit: Record<string, string> | undefined;
 
   try {
     jobs = await createRepositoryJobQueue({
@@ -172,7 +183,18 @@ export async function startRepositoryWorker(input: {
             security.testGitRemoteOrigin !== undefined,
         })
       : undefined;
-    if (!git) log({ event: "git_unavailable" });
+    // Reported once at the start: otherwise imports and indexes fail for no visible reason.
+    if (!git) startupGit = { event: "git_unavailable" };
+    await git?.checkVersion().catch((error: unknown) => {
+      startupGit =
+        error instanceof ImportError && error.code === "git_unsupported"
+          ? {
+              event: "git_unsupported",
+              found: error.gitVersion ?? "unknown",
+              required: GIT_MINIMUM_DESCRIPTION,
+            }
+          : { event: "git_unavailable" };
+    });
     await storage.ensureDirectory(`${REPOSITORIES_DIRECTORY}/uploads`);
 
     // ING-003 (Q3): local folders only under configured roots, only where links in any
@@ -280,12 +302,72 @@ export async function startRepositoryWorker(input: {
             ? (repository) =>
                 `${security.testGitRemoteOrigin}${new URL(repository.canonicalUrl ?? "https://github.com/").pathname}`
             : undefined,
+          index: indexRequest,
           shutdownSignal: shutdown.signal,
           // T3-05 / review DB-3: an interrupted import gets its replacement job as soon as
           // it is requeued. The next worker claims it without a pg-boss retry delay. If the
           // send fails, start-up maintenance finds the import without a job and sends it.
           onInterrupted: async (importId) => {
             await handOver(importId);
+          },
+          onEvent: log,
+        }
+      : undefined;
+
+    /** IDX-001: sends the jobs of queued indexes that have none, never failing. */
+    const enqueueIndexes = async () => {
+      let sent = 0;
+      try {
+        for (const indexId of await codeIndex.listIndexesToEnqueue(
+          Math.max(settings.IMPORT_STALE_MS, 5 * 60_000),
+        )) {
+          await queue.sendIndex(indexId);
+          await codeIndex.markIndexEnqueued(indexId);
+          sent += 1;
+        }
+      } catch {
+        log({ event: "index_enqueue_deferred" });
+      }
+      return sent;
+    };
+
+    const indexDependencies: IndexJobDependencies | undefined = git
+      ? {
+          store: { ...codeIndex, ...pickLeases(store) },
+          git,
+          openSnapshot: async (storageId, snapshotId) => {
+            if (!isOwnershipVerified(await ownership()))
+              throw Object.assign(new Error("Storage is not verified"), {
+                code: "storage_unverified",
+              });
+            await git.checkVersion();
+            const directory = await storage
+              .resolveDirectory(snapshotDirectory(storageId, snapshotId))
+              .catch(() => null);
+            if (!directory || !(await git.isBareRepository(directory)))
+              throw Object.assign(new Error("The snapshot is not stored"), {
+                code: "snapshot_unavailable",
+              });
+            return directory;
+          },
+          createParser: () =>
+            createParserSupervisor({
+              parseTimeoutMs: indexSettings.INDEX_PARSE_TIMEOUT_MS,
+              wasmBytes: indexSettings.INDEX_MAX_PARSER_BYTES,
+              processBytes: indexSettings.INDEX_MAX_PROCESS_BYTES,
+              maxFileBytes: indexSettings.INDEX_MAX_FILE_BYTES,
+            }),
+          workerId: input.workerId,
+          limits: {
+            maxFileBytes: indexSettings.INDEX_MAX_FILE_BYTES,
+            maxSymbols: indexSettings.INDEX_MAX_SYMBOLS,
+          },
+          leaseMs: Math.max(settings.IMPORT_STALE_MS, 60_000),
+          shutdownSignal: shutdown.signal,
+          onInterrupted: async (indexId) => {
+            await queue.sendIndex(indexId);
+            await codeIndex.markIndexEnqueued(indexId);
+            log({ event: "index_handed_over" });
           },
           onEvent: log,
         }
@@ -342,11 +424,27 @@ export async function startRepositoryWorker(input: {
           result.outcome === "cancelled"
         )
           await releaseArchives();
+        if (result.outcome === "succeeded") await enqueueIndexes();
         // Throwing hands the retry delay (with backoff) to pg-boss.
         if (result.outcome === "requeued")
           throw new Error(`import ${result.outcome}`);
       },
     );
+
+    // IDX-001: indexes published snapshots, in a separate parser process.
+    await queue.registerIndexWorker(async (indexId) => {
+      // Not claimed: the job fails, and pg-boss delivers it to the next worker. Without Git
+      // the index waits in the same way until Git is configured.
+      if (!indexDependencies || shutdown.signal.aborted)
+        throw new Error("indexing is not possible now");
+      const result = await runSnapshotIndex(indexDependencies, indexId);
+      log({
+        event: "index_attempt",
+        outcome: result.outcome,
+        ...(result.code ? { code: result.code } : {}),
+      });
+      if (result.outcome === "requeued") throw new Error("index requeued");
+    });
 
     // ING-003: inspection of uploaded archives and selected folders (metadata only).
     await queue.registerInspectWorker(async (sourceId) => {
@@ -406,6 +504,35 @@ export async function startRepositoryWorker(input: {
       }
     });
 
+    /**
+     * IDX-001: recovers runs whose worker is gone, queues indexes that are missing (snapshots
+     * imported before this feature, or a newer indexer version), and removes results that no
+     * index uses any more.
+     */
+    const maintainIndexes = async () => {
+      const stale = await codeIndex.reconcileStaleIndexes(
+        settings.IMPORT_STALE_MS,
+      );
+      const missing = indexDependencies
+        ? await codeIndex.queueMissingIndexes({ ...indexRequest, limit: 20 })
+        : 0;
+      const retried = indexDependencies
+        ? await codeIndex.retryFailedIndexes({
+            indexerVersion: INDEXER_VERSION,
+            afterMs: RETRY_FAILED_INDEXES_MS,
+            limit: 20,
+          })
+        : 0;
+      const enqueued = await enqueueIndexes();
+      let removed = 0;
+      for (let round = 0; round < 50 && !input.isStopped(); round += 1) {
+        const batch = await codeIndex.cleanUpIndexes(CLEAN_UP_BATCH);
+        removed += batch;
+        if (batch < CLEAN_UP_BATCH) break;
+      }
+      return { ...stale, missing, retried, enqueued, removed };
+    };
+
     let maintaining = false;
     const maintain = async () => {
       if (maintaining || input.isStopped()) return;
@@ -431,6 +558,8 @@ export async function startRepositoryWorker(input: {
           },
         );
         // ING-003 (Q8): archive files of finished, rejected, abandoned or expired sources.
+        const indexReport = await maintainIndexes().catch(() => null);
+        if (indexReport) log({ event: "index_maintenance", ...indexReport });
         const sourceReport = await runSourceMaintenance(
           {
             store: sources,
@@ -476,6 +605,7 @@ export async function startRepositoryWorker(input: {
   return {
     // Logged after the worker's "ready" line, which stays the first line it prints.
     reportStartup() {
+      if (startupGit) log(startupGit);
       if (!startupOwnership) return;
       log({
         event: "storage_ownership",
