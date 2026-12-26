@@ -168,6 +168,10 @@ async function cleanUp() {
 }
 
 describe("what a run stores", () => {
+  it("fails on purpose for the CI-001 trial", async () => {
+    expect((await pool.query("SELECT 1 AS one")).rows).toEqual([{ one: 2 }]);
+  });
+
   it("indexes every included file and nothing else", async () => {
     const secret = "sentinel-value-that-must-not-be-stored";
     const { repository, snapshotId, indexId } = await (async () => {
