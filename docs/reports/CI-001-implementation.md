@@ -18,6 +18,14 @@ An empty file cache and slow disk writes were tested as causes and ruled out. Th
 
 **Fix:** `tests/helpers/pnpm-workspace.ts` copies the first section of the lockfile, which pins `pnpm`. The API tests also check that `pnpm` left it unchanged. No limit was raised, and nothing is retried.
 
+## Found by the trial: the hot-reload test stopped its own restart
+
+On the first commit, one of the hosted runs failed in "pnpm dev:api starts hot reload and cleans up on SIGTERM", without a change to that code.
+
+**Cause:** the test edits the source every second until the API has restarted, because macOS sometimes loses a file event. Where the API needs more than about a second to start, every edit stops the restart that the one before had begun, and the API never announces itself. In a container limited to 0.3–0.38 processors, repeated edits failed 8 of 8 times and a single edit worked 8 of 8 times. The product is not affected.
+
+**Fix:** the edits end with the first reported restart. At 0.35 processors the old test failed 4 of 4 times and the new one passed 4 of 4. The 5 s limit is unchanged.
+
 ## Changes
 
 - `.github/workflows/quality.yml` (was `.disabled`) and `security.yml`.

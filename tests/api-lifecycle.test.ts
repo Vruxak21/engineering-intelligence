@@ -199,7 +199,9 @@ it(
       // T3-14: the restart must still follow within 5 s of the first edit. The edit is
       // repeated (with new content) every second inside that window, because macOS file
       // events are occasionally not delivered for a write made just after the watcher
-      // starts; a watcher that never restarts still fails every repetition.
+      // starts; a watcher that never restarts still fails every repetition. It ends with
+      // the first restart: where the API needs more than a second to start, the next edit
+      // would stop it before it announces itself, and so on until the time is up.
       let edits = 1;
       await writeFile(sourcePath, `${originalSource}\n`);
       retouch = setInterval(() => {
@@ -212,6 +214,7 @@ it(
           5000,
         );
         child.stdout?.on("data", (chunk) => {
+          if (chunk.toString().includes("Restarting")) clearInterval(retouch);
           listeningCount +=
             chunk.toString().split('"event":"listening"').length - 1;
           if (listeningCount >= 2) {
