@@ -247,6 +247,7 @@ try {
       "tests/ing002-integration.test.ts",
       "tests/ing002-pipeline.test.ts",
       "tests/ing003-pipeline.test.ts",
+      "tests/idx001-pipeline.test.ts",
     ],
     root,
     isolatedEnv,

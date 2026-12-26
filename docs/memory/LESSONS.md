@@ -193,3 +193,50 @@ pnpm 12 checks the lockfile against `minimumReleaseAge` and `trustPolicy` before
 - After writing a regression test, undo the fix in a scratch copy and see that test fail.
 - Never link a scratch copy to the checkout's `node_modules`: `pnpm exec` can reinstall through the links and repoint the real tree. Copy it (`cp -c -R` on APFS) or call the tool's binary directly.
 - A scan that reports nothing may have scanned nothing. Check the number of files. In zsh an unmatched glob stops the command.
+
+## 24 December 2026 — IDX-001 planning
+
+- Tree-sitter's WebAssembly memory is outside V8's heap limits, and an abort leaves the module unusable for the rest of the process. Limit it with its own `WebAssembly.Memory` maximum and run it in a process that can be replaced.
+- Node 24's `--permission` mode blocks files, child processes and workers, but not network connections.
+- `web-tree-sitter` reports UTF-16 positions, not bytes. Convert them before storing ranges into Git blobs.
+
+## 25 December 2026 — IDX-001 implementation
+
+- A foreign key locks the row it refers to. A transaction that locks a child row first and inserts children later can deadlock with one that starts at the parent. Lock the parent first everywhere.
+- "Unused, so delete it" needs two statements: lock the candidates, then look again. One statement decides on what it saw before it had the lock.
+- Compare a parser with the language's own on its standard library. It takes minutes and finds what fixtures do not, in both directions.
+- Asking a Tree-sitter node for its parent walks down from the root. Keep your own stack of ancestors, or deep nesting becomes quadratic.
+- Results stored for good must not record a passing failure. Try again in a clean process before blaming the input.
+- A test that marks other suites' rows for deletion fills the shared queue and makes unrelated tests time out. Keep a suite's side effects to its own rows.
+
+## 25 December 2026 — IDX-001 formal testing
+
+- A green suite says nothing about files it does not list. Check that a new test file appears in the harness output, not only that the harness passes.
+- A test that waits for progress and then interferes needs the work to outlast the progress interval. Hold the work at a known point instead.
+- Count failed requests before believing a latency. Refusals are fast.
+- When a comparison shows extras, check the reference program too. Here most of them were its own gaps.
+
+## 25 December 2026 — IDX-001 remediation
+
+- To test interference with a running job, hold the job at a known point and release it. Waiting for progress and hoping it lasts is a race.
+- The worker's first log line must be `ready`. Report what start-up found through `reportStartup`.
+- Vitest runs files that failed last time first. A suite that relies on order can fail only after another failure, so repeat a surprising failure in the same order before blaming the change.
+- Do not trust a damaged syntax tree for structure. Where a language gives structure in another way, such as Python's indentation, use that.
+- Check a fix for one bad file by damaging many good ones at random places.
+
+## 25 December 2026 — IDX-001 independent review
+
+- A random test finds only what its generator can make. The damaged Python files had indented damage only, so damage at column 0 was missed. Ask what the generator cannot produce.
+- "Claim, then clean up" in two statements is not fenced. Anything a worker writes after claiming belongs in the claim's transaction or behind its fence.
+- PostgreSQL has no statistics for rows added a moment ago. Test large second runs, not only first ones, and avoid anti joins that depend on the estimate.
+- Check the version that will be written, not only the version that is read.
+- 0 axe violations do not show that keyboard focus survives an action.
+
+## 26 December 2026 — IDX-001 review remediation
+
+- Put the fault back and run the new test. Three regression tests here passed without their fix.
+- Measure right after a change of data, not only after things have settled. And check every statement on the path, not only the one that was slow: the same fault was in four of them. PostgreSQL plans badly for an index id it has never seen, and `OFFSET 0` in a lateral join keeps it from turning a query around.
+- Compare speed with the version before each round of fixes. A lookup per row, needed once in thousands, cost a third of the indexing time.
+- Never edit a migration that any database may have: it is skipped without a word.
+- A limit that shortens something must say so where it is applied, not where the input is measured.
+- Have fixes reviewed by someone who did not write them. The second review found a fault that a fix had added.

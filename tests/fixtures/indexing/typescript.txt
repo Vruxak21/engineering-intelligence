@@ -1,0 +1,49 @@
+import fs, * as path from "node:fs";
+import type { A, B as C } from "./types";
+import "./side-effect";
+import legacy = require("legacy");
+export * from "./all";
+export * as ns from "./ns";
+export { one, two as second } from "./pair";
+
+/** Adds. */
+export function add(a: number, b = 1): number {
+  const helper = (n: number) => n + 1;
+  return helper(a) + b;
+}
+declare function ambient(x: string): void;
+async function* later() {}
+export const LIMIT: number = 10,
+  twice = (n: number) => n * 2;
+const hidden = { secret: "value" };
+let changing = 1;
+export default class Shape<T> extends Base implements Other {
+  static count = 0;
+  handler = async (event: Event) => {};
+  #priv() {}
+  constructor(private readonly x: T) {
+    super();
+  }
+  get area() {
+    return 1;
+  }
+  "quoted name"() {}
+}
+abstract class Partial2 {
+  abstract size(): number;
+}
+export interface Store {
+  get(key: string): string;
+  value: number;
+}
+export type Id = string | number;
+enum Color {
+  Red,
+}
+namespace Outer.Inner {
+  export const deep = 1;
+  export function inside() {}
+}
+const Expr = class {};
+const lazy = () => import("./lazy");
+export { hidden, Color as Colour };

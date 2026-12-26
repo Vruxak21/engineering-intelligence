@@ -1,0 +1,37 @@
+from __future__ import annotations
+import os, numpy.linalg as la
+from . import sibling
+from ..pkg.mod import thing as other, plain
+from star import *
+
+MAX_ITEMS = 10
+_INNER: int = 2
+A = B = 3
+lower = 4
+type Pair[T] = tuple[T, T]
+
+
+@decorator
+async def fetch(url: str, *, retry=3) -> bytes:
+    """Fetches."""
+
+    def inner():
+        pass
+
+
+class Model(Base, metaclass=Meta):
+    FIELD = 1
+
+    def __init__(self):
+        pass
+
+    @property
+    def name(self):
+        return ""
+
+    class Nested:
+        def deep(self): ...
+
+
+if True:
+    def conditional(): ...

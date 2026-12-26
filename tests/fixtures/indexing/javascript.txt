@@ -1,0 +1,16 @@
+const fs = require("fs");
+const { join } = require("path");
+class Queue extends Base {
+  constructor() {
+    super();
+  }
+  static of() {}
+  push = (item) => item;
+}
+var old = function () {};
+export default function () {}
+const make = () => new (class {
+  constructor() {}
+  run() {}
+})();
+module.exports = { Queue };

@@ -4,7 +4,7 @@ Engineering Intelligence is an open-source, local-first project for connecting s
 
 ## Current implementation
 
-BOOT-001, INFRA-001, and UI-001 provide the local development, database, and **Revfolio** product workspace foundation, not the complete product:
+The **Revfolio** workspace, its local infrastructure, repository import and the code index exist. This is not the complete product:
 
 - **Revfolio web workspace (`apps/web`)**: Precision Neutral Slate + Cobalt-Indigo (`OKLCH`) design system (Light, Dark, and System default), responsive `AppShell` with collapsible desktop rail, accessible mobile drawer, collapsible non-navigating "Coming next" disclosure, and three active routes (`/`, `/status`, `/settings`).
 - **Same-origin diagnostics adapter (`GET /api/system/status`)**: Server-only loopback proxy querying fixed `/health` and `/ready` endpoints on the local Fastify API without exposing backend URLs or credentials to browser clients.
@@ -15,7 +15,9 @@ BOOT-001, INFRA-001, and UI-001 provide the local development, database, and **R
 - A pnpm workspace with pinned runtime and dependency versions.
 - Local loopback defaults, `.env.example`, and `.local/` isolation.
 - Vitest unit, behavioral, UI component, Playwright accessibility, formal, and isolated Docker integration coverage.
-- No repository ingestion, parsing, indexing, authentication, AI chat, MCP server, or paid service.
+- **Repository import** from public and private GitHub repositories, ZIP archives and local folders, behind a local access key.
+- **Code index**: symbols, outlines and a source view for TypeScript, JavaScript, Python, Go and Java. Imported code is never run.
+- No semantic search, AI chat, MCP server, or paid service yet.
 
 The full product direction is described in [the vision](docs/product/VISION.md), [PRD](docs/product/PRD.md) and [roadmap](docs/product/ROADMAP.md). Do not treat those documents as implemented functionality.
 

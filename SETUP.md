@@ -84,6 +84,7 @@ Platforms: macOS is the verified target. On Linux it starts Docker Desktop only 
 - Core readiness requires PostgreSQL, pgvector, queue and storage only. A missing worker heartbeat shows "Core ready · Worker inactive"; offline Ollama shows "Core ready · AI offline". A status older than 60 s is shown as last-known until a refresh succeeds.
 
 - Repository import (Repositories page) needs the worker running and a Git with the 2026-10-26 security fixes (2.56.1+, or 2.55.1/2.54.1/2.53.1/2.52.1/2.51.3/2.50.2). macOS's Apple Git 2.50.1 is refused and imports fail with "Git version not supported". Install a patched Git (for example `brew install git`) and set `GIT_BINARY` to its absolute path (such as `/opt/homebrew/bin/git`) in `.env`. Import limits and the optional `IMPORT_HTTPS_PROXY` are documented in `.env.example`. Imported repositories are stored as bare clones under `EI_DATA_DIR/repositories` with owner-only permissions; they include files that the file list marks as excluded.
+- With another Git, the worker logs `git_unsupported` at the start, with the version it found (`found`) and the ones it accepts (`required`). Imports and code indexing fail until `GIT_BINARY` names a supported one and the worker is restarted.
 - After pulling ING-001, apply its three new migrations with `pnpm db:migrate:deploy`, then rewrite the storage ownership marker (below).
 
 - Hosted CI is intentionally inactive; run root quality commands locally until activation is approved.
@@ -251,3 +252,24 @@ An upload that stops sending for a minute, or takes longer than 30 minutes, is s
 | `IMPORT_LOCAL_ROOTS`             | empty (off)            | Folders Revfolio may read.                             |
 
 The GitHub Actions workflow is stored as `.github/workflows/quality.yml.disabled`. After the owner verifies free runner eligibility and approves activation, rename it to `quality.yml`. Its push and pull request triggers then take effect on GitHub. Local quality commands use the same tools.
+
+### Code index (IDX-001)
+
+**Apply the migration** (after owner approval for the development database): `pnpm db:migrate:deploy` applies `20261224190000_idx_001_code_index`. Restart the API, the worker and the web app afterwards.
+
+The worker then indexes every imported repository by itself, one at a time, and each new import after it is published. The repository page shows the progress. TypeScript, JavaScript, Python, Go and Java are analysed; other files are listed without symbols. Code is read as text and never run.
+
+- **Index again** repeats the work for the current import. Files that have not changed are reused, and files the parser gave up on are tried again.
+- A link to source lines belongs to one import. After a re-import it shows the earlier version for about 15 minutes, then says that it is no longer stored.
+- The index is kept in PostgreSQL. Allow roughly as much space as the source code itself takes.
+
+**Limits** (all optional, in `.env`):
+
+| Variable                  | Default   | Meaning                                                                                       |
+| ------------------------- | --------- | --------------------------------------------------------------------------------------------- |
+| `INDEX_MAX_FILE_BYTES`    | 1 MiB     | Larger files get no symbols (at most 16 MiB).                                                 |
+| `INDEX_PARSE_TIMEOUT_MS`  | 5000      | Time one file may take.                                                                       |
+| `INDEX_MAX_PARSER_BYTES`  | 256 MiB   | Memory of the parser itself.                                                                  |
+| `INDEX_MAX_PROCESS_BYTES` | 768 MiB   | The parser process is stopped above this (256 MiB more than the parser's own limit at least). |
+| `INDEX_MAX_SYMBOLS`       | 1,000,000 | Symbols stored per import; further files get none.                                            |
+| `INDEX_MAX_ATTEMPTS`      | 3         | Tries after an unexpected error.                                                              |

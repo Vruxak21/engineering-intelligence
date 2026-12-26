@@ -204,3 +204,18 @@ See [ADR 0009](../decisions/0009-zip-and-local-import.md). Archives and folders 
   - it expires unused after `IMPORT_UPLOAD_TTL_MS` (24 hours by default).
 - Worker deletions happen only while storage ownership is verified. Maintenance (every `IMPORT_MAINTENANCE_INTERVAL_MS`) repeats them, and also removes any `<uuid>.zip` or `<uuid>.zip.part` in the uploads directory that no row needs any more (after 60 s), which covers a crash between deleting a row and its file. A stopped worker therefore delays only the deletions that are the worker's.
 - While it exists, it is protected only by its `0600` mode and the storage directory's permissions. Any backup or snapshot of the storage directory taken in that window also contains it. Owners who need stronger guarantees should keep the storage directory on an encrypted volume, exclude `repositories/uploads/` from backups, and delete sources they abandon (`DELETE /api/sources/:id`).
+
+## IDX-001 code index controls
+
+See [ADR 0010](../decisions/0010-code-index.md). Source files are hostile input to a parser.
+
+- **Never executed.** Files are read as text. No project configuration, plugin, build or language server is used.
+- **Separate process** with an empty environment and Node's permission mode: no other files, no writes, no child processes, workers or addons. It receives content only. This does **not** cover the network; see below.
+- **Limits:** 256 MiB of WebAssembly memory, 768 MiB resident, 5 seconds per file, requests of 16 MiB and answers of 6 MiB at most, one file at a time. A process over a limit is killed, and the file falls back to line chunks with a recorded reason.
+- **Network: a remaining risk.** Node 24's permission mode does not block connections. The parser has no network function inside its WebAssembly sandbox, but code that escaped the sandbox could open connections, including to local ports. The process holds no credentials.
+- **Signals: a remaining risk.** The permission mode does not restrict them. Code that escaped the WebAssembly sandbox could end other processes of the same user, such as the worker or a local database.
+- **Answers are checked** before use, and grammar files are compared with recorded SHA-256 values before they are compiled.
+- **Source view:** included files only, for a valid session, from the snapshot named in the link. Text is never rendered as markup, and hidden characters are shown as escapes: every character Unicode marks as not shown, control characters, and spaces that look like the ordinary one. A line shows at most 600,000 characters, and says when it was cut. Secrets inside ordinary source files are visible to the owner, as they are in the repository.
+- **At rest:** the database holds names, signatures and hashes, not source text. Signatures can contain default parameter values as written.
+- **Logs** hold event names, codes and counts only.
+- **Orphaned parser:** if the worker is killed, its parser process ends after the file it is working on, at most about 5 seconds later.

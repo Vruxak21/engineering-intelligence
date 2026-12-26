@@ -15,11 +15,16 @@ export const REPOSITORY_DELETE_QUEUE = "repository.delete";
 /** ING-003: inspects an uploaded archive or a selected folder (payload: source id only). */
 export const SOURCE_INSPECT_QUEUE = "source.inspect";
 
+/** IDX-001: indexes a snapshot's source files (payload: index id only). */
+export const SNAPSHOT_INDEX_QUEUE = "snapshot.index";
+
 export const repositoryImportPayloadSchema = z.object({ importId: z.uuid() });
 export const repositoryDeletePayloadSchema = z.object({
   repositoryId: z.uuid(),
 });
 export const sourceInspectPayloadSchema = z.object({ sourceId: z.uuid() });
+
+export const snapshotIndexPayloadSchema = z.object({ indexId: z.uuid() });
 
 export type RepositoryJobQueueOptions = {
   connectionString: string;
@@ -40,6 +45,12 @@ const INSPECT_RETRY = {
   retryDelay: 10,
   retryBackoff: true,
   retryDelayMax: 120,
+} as const;
+const INDEX_RETRY = {
+  retryLimit: 10,
+  retryDelay: 10,
+  retryBackoff: true,
+  retryDelayMax: 300,
 } as const;
 const DELETE_RETRY = {
   retryLimit: 20,
@@ -83,11 +94,19 @@ export async function createRepositoryJobQueue(
     expireInSeconds: 900,
     deleteAfterSeconds: 24 * 3600,
   };
+  const indexQueueOptions = {
+    ...INDEX_RETRY,
+    // Longer than any run: the run's own heartbeat decides whether it is alive. A second
+    // delivery would find it claimed and do nothing.
+    expireInSeconds: 6 * 3600,
+    deleteAfterSeconds: 24 * 3600,
+  };
   try {
     await boss.start();
     await boss.createQueue(REPOSITORY_IMPORT_QUEUE, importQueueOptions);
     await boss.createQueue(REPOSITORY_DELETE_QUEUE, deleteQueueOptions);
     await boss.createQueue(SOURCE_INSPECT_QUEUE, inspectQueueOptions);
+    await boss.createQueue(SNAPSHOT_INDEX_QUEUE, indexQueueOptions);
   } catch (error) {
     await boss.stop().catch(() => undefined);
     throw error;
@@ -121,6 +140,33 @@ export async function createRepositoryJobQueue(
       ...inspectQueueOptions,
       singletonKey: sourceId,
     });
+  }
+
+  async function sendIndex(indexId: string) {
+    const payload = snapshotIndexPayloadSchema.parse({ indexId });
+    const id = await boss.send(
+      SNAPSHOT_INDEX_QUEUE,
+      payload,
+      indexQueueOptions,
+    );
+    if (!id) throw new Error("pg-boss did not accept the index job");
+  }
+
+  /** One at a time: a run already uses a parser process and up to its memory limit. */
+  async function registerIndexWorker(
+    handler: (indexId: string) => Promise<void>,
+  ) {
+    return boss.work<{ indexId: string }>(
+      SNAPSHOT_INDEX_QUEUE,
+      { localConcurrency: 1, batchSize: 1, pollingIntervalSeconds: 2 },
+      async (jobs) => {
+        for (const job of jobs) {
+          const parsed = snapshotIndexPayloadSchema.safeParse(job.data);
+          if (!parsed.success) continue;
+          await handler(parsed.data.indexId);
+        }
+      },
+    );
   }
 
   async function registerInspectWorker(
@@ -203,6 +249,7 @@ export async function createRepositoryJobQueue(
             REPOSITORY_IMPORT_QUEUE,
             REPOSITORY_DELETE_QUEUE,
             SOURCE_INSPECT_QUEUE,
+            SNAPSHOT_INDEX_QUEUE,
           ].map((name) => boss.offWork(name, { wait: true })),
         ),
         deadline,
@@ -222,6 +269,8 @@ export async function createRepositoryJobQueue(
     sendImport,
     sendDelete,
     sendInspect,
+    sendIndex,
+    registerIndexWorker,
     registerImportWorker,
     registerDeleteWorker,
     registerInspectWorker,

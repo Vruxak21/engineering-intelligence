@@ -141,3 +141,27 @@ Migration `20261220120000_ing_003_local_sources` is additive raw SQL in the `app
 - `upload_missing`, `storage_quota`, `local_git_unsafe`.
 
 Summaries: `RepositorySummary.provider` is a union; `owner` and `webUrl` are nullable; `local {path, mode, branch}` and `exclusionPatterns` are added. `SnapshotSummary` adds `history` and `treeSha`, with nullable `commitSha`/`refName`. `ImportSummary` adds `previewChanged`.
+
+## Implemented: code index (IDX-001)
+
+Migrations `20261224190000_idx_001_code_index`, `20261225120000_idx_001_review` and `20261227120000_idx_001_symbol_file_key` are raw SQL in the `app` schema ([ADR 0010](../decisions/0010-code-index.md)). All of it is derived data.
+
+| Table | Purpose and integrity |
+|---|---|
+| `snapshot_indexes` | One run: `status` (`queued`, `running`, `cancel_requested`, `ready`, `failed`, `cancelled`, `superseded`), progress, counts, attempt, worker lease. One active and one `ready` index per snapshot (partial unique indexes). |
+| `code_files` | The result for one content, unique per (`repository_id`, `object_sha`, `grammar`, `indexer_version`, `generation`). A row never changes; content that is read again gets the next generation. `status` is `parsed`, `partial` or `fallback`; a fallback has a `reason`. `grammar` is `none` without a supported language. |
+| `snapshot_index_files` | Which file (`ordinal`) of an indexed snapshot has which result. A linked result cannot be deleted. |
+| `code_symbols` | Kind, names, parent, signature, exported or unknown (NULL), byte range, lines (from 1), and `uncertain`: a syntax error lies inside, so range, parent, kind and export flag may be wrong. |
+| `code_module_refs` | Imports, exports and re-exports as written; `names` is a JSON list of `{name, alias?}`. |
+| `code_chunks` | Consecutive byte ranges that cover the file, with SHA-256. No source text. |
+
+**Routes** (Fastify, mirrored under `/api` in Next.js):
+
+- `GET /repositories/:id/index` returns `{snapshotId, indexerVersion, outdated, latest, ready, languages}`. `outdated`: the index in use was made by an older indexer.
+- `POST /repositories/:id/index` returns `202 {indexId}`; `409 index_active` or `no_snapshot`. It also tries files again that the parser gave up on.
+- `POST /indexes/:id/cancel` returns `202 {status}`; `409 index_not_active`.
+- `GET /repositories/:id/symbols?q&kind&language&cursor&limit≤200` finds names by prefix in any letter case, in name order, in the current snapshot. Returns `{snapshotId, outdated, symbols, nextCursor}`. **Lines are exact only when `uncertain` is false.** `file.status` is `partial` when the file has syntax errors anywhere; other symbols may be missing there. `409 not_indexed`, or `409 index_changed` for a cursor of an earlier index.
+- `GET /repositories/:id/snapshots/:snapshotId/files/:ordinal` returns `{snapshot, current, file, analysis}`. `analysis` is null before the snapshot is indexed, and has `outdated`; its symbols have `uncertain`. Its lists are cut at 256 KiB each; `symbolTotal` and `moduleRefTotal` give the full counts.
+- `GET …/files/:ordinal/content?from&to` returns `content: {from, lines, lineCount, cut, replaced}`: at most 2,000 lines and 512 KiB. `lineCount` is null when the end of the file was not reached. `cut` marks a line too long to show, `replaced` returned text that is not valid UTF-8. `503 source_busy` when too many files are being read.
+- For citations use the store's `listCitableChunks`, not symbols ([ADR 0010](../decisions/0010-code-index.md)). It has no route yet.
+- File routes answer `410 snapshot_gone` for a snapshot that is no longer stored or belongs to another repository, and `404 file_excluded` for excluded files.

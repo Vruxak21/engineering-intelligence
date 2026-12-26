@@ -110,11 +110,14 @@ export function isTransientImportError(code: ImportErrorCode) {
 
 export class ImportError extends Error {
   readonly code: ImportErrorCode;
+  /** With `git_unsupported`: the version that was found, for the worker's log. */
+  readonly gitVersion: string | undefined;
 
-  constructor(code: ImportErrorCode) {
+  constructor(code: ImportErrorCode, gitVersion?: string) {
     super(IMPORT_ERROR_MESSAGES[code]);
     this.name = "ImportError";
     this.code = code;
+    this.gitVersion = gitVersion;
   }
 }
 

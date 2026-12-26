@@ -7,11 +7,13 @@ import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, resolve } from "node:path";
 import {
   importEnv,
+  indexEnv,
   infrastructureEnv,
   securityEnv,
   testModeRefusal,
 } from "@local/config";
 import {
+  createCodeIndexStore,
   createGitHubConnectionStore,
   createImportSourceStore,
   createInfrastructureDatabase,
@@ -23,10 +25,16 @@ import {
 import {
   createCredentialVault,
   createGitHubClient,
+  createGitRunner,
   createLocalSourceAccess,
   freeBytes,
   parseLocalRoots,
+  REPOSITORIES_DIRECTORY,
+  resolveGitBinary,
+  snapshotDirectory,
 } from "@local/ingestion";
+import { INDEXER_VERSION } from "@local/indexing";
+import { createSourceReader } from "./source-reader.ts";
 import { loadSecretFile } from "@local/storage";
 import { createLocalAuth } from "./local-auth.ts";
 import {
@@ -70,6 +78,7 @@ if (testModeRefused) {
 if (port !== undefined && !testModeRefused) {
   const env = infrastructureEnv(process.env);
   const importSettings = importEnv(process.env);
+  const indexSettings = indexEnv(process.env);
   const security = securityEnv(process.env);
   let database: InfrastructureDatabase | undefined;
   let repositoryPool: ReturnType<typeof createRepositoryPool> | undefined;
@@ -207,8 +216,52 @@ if (port !== undefined && !testModeRefused) {
     ? createImportSourceStore(repositoryPool)
     : undefined;
 
+  // IDX-001: the source view reads blobs with the same hardened Git runner as the worker. It
+  // is set up when a file is first opened, after its snapshot was found in the storage.
+  let gitReader: Promise<ReturnType<typeof createGitRunner>> | undefined;
+  const git = () =>
+    (gitReader ??= (async () => {
+      const binary = resolveGitBinary(importSettings.GIT_BINARY);
+      if (!binary) throw new Error("Git is not available");
+      const runner = createGitRunner({
+        binary,
+        homeDirectory: await storage.ensureDirectory(
+          `${REPOSITORIES_DIRECTORY}/git-home`,
+        ),
+      });
+      await runner.checkVersion();
+      return runner;
+    })().catch((error: unknown) => {
+      gitReader = undefined;
+      throw error;
+    }));
+
   const app = createApp({
     readiness,
+    index:
+      repositoryPool && repositoryStore
+        ? {
+            store: createCodeIndexStore(repositoryPool),
+            jobs: {
+              sendIndex: (indexId) =>
+                jobs
+                  ? jobs.sendIndex(indexId)
+                  : Promise.reject(new Error("queue unavailable")),
+            },
+            source: createSourceReader({
+              git,
+              openSnapshot: (storageId, snapshotId) =>
+                storage
+                  .resolveDirectory(snapshotDirectory(storageId, snapshotId))
+                  .catch(() => null),
+              leases: repositoryStore,
+            }),
+            indexerVersion: INDEXER_VERSION,
+            maxAttempts: indexSettings.INDEX_MAX_ATTEMPTS,
+            log: (event) =>
+              console.info(JSON.stringify({ service: "api", ...event })),
+          }
+        : undefined,
     auth,
     github,
     sources:
