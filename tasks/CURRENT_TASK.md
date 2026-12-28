@@ -1,10 +1,11 @@
 # Current task — CI-001 hosted checks on GitHub Actions
 
-**CI-001 hosted checks on GitHub Actions: implemented; trial on GitHub (27 December 2026). Not merged.**
+**CI-001 hosted checks on GitHub Actions: complete and published (28 December 2026).**
 
-- **Branch:** `chore/ci-001-hosted-checks`, from `8b2a4c6`. [Plan](../docs/reports/CI-001-plan.md) with amendments, [report](../docs/reports/CI-001-implementation.md), ADR 0011.
-- **Next:** owner approval for the merge and for the proposed GitHub settings. Until the rule for `main` is active, the manual final run and the fresh-clone check still apply.
-- **Phase 08 (RET-001)** has not started and needs separate planning approval.
+- **Pull request:** [#17](https://github.com/Vruxak21/engineering-intelligence/pull/17), merge `dfb3fc3`. [Report](../docs/reports/CI-001-implementation.md), ADR 0011.
+- **`main` is protected:** pull request, green `gate` and an up-to-date branch are required, without a bypass. A green `gate` replaces the manual final run and the fresh-clone check, except for the macOS checks in `GIT_WORKFLOW.md`.
+- **Backlog:** CI1-V-01 (tests that depend on speed), CI1-V-02 (outdated local PostgreSQL image; the rebuild needs owner approval).
+- **Next:** Phase 08 (RET-001) has not started and needs separate planning approval.
 
 ### Previous checkpoint (IDX-001 complete)
 

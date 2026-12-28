@@ -18,11 +18,21 @@ Standing owner authorization applies when scope is satisfied, required tests, bu
 
 ## What hosted checks replace
 
-This applies **once the rule for `main` requires `gate`**. Until then, do the final run and the fresh-clone check by hand.
+The rule "Protect main" is active since 28 December 2026: `main` changes only through a pull request with a green `gate` on an up-to-date branch. Nobody can bypass it.
 
-- A green `gate` on the final commit replaces the manual final run and the fresh-clone check. Cite the run instead of repeating it.
+- **A green `gate` on the final commit replaces the manual final run and the fresh-clone check.** Cite the run instead of repeating it.
 - Still needed: focused tests while working, independent review, owner approvals, speed measurements, checks against live services, and migrations of the owner's database.
-- **Run the relevant suites on macOS as well** for changes to filesystem handling, process control, parser isolation, `dev:up`/`dev:down`, native dependencies or setup. Hosted checks cover neither macOS nor Linux ARM64.
+- **Exception: run the relevant suites on macOS as well** for changes to filesystem handling, process control, parser isolation, `dev:up`/`dev:down`, native dependencies or setup. Hosted checks cover neither macOS nor Linux ARM64.
+
+### If the checks themselves are broken
+
+This is for a fault in GitHub Actions or in the workflow, not for a failing test.
+
+1. Find out and write down what is broken. If a pull request can repair it and pass, use that.
+2. Otherwise **only the owner** may disable the rule: Settings → Rules → Rulesets → "Protect main" → Enforcement status "Disabled". Agents must not do this or ask for a way around it.
+3. Run the final checks by hand, then merge only the repair.
+4. The owner sets the rule back to "Active" right away. Confirm it with `gh api repos/<owner>/<repo>/rules/branches/main`.
+5. Record the reason, the time without the rule, and what was merged in the task report.
 
 ## Separate permission
 
