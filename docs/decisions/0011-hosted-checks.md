@@ -19,11 +19,11 @@ Every task ended with the same long local runs: quality, tests, integration harn
 
 ## Consequences
 
-- A green `gate` replaces the manual final run and the fresh-clone check, **once the rule for `main` is active**.
+- A green `gate` replaces the manual final run and the fresh-clone check. The rule for `main` is active since 28 December 2026, without a bypass for anyone.
 - It does not replace independent review, owner approvals, speed measurements, or macOS checks for the areas listed in `GIT_WORKFLOW.md`. Linux ARM64 and macOS are not covered.
 - Logs and Playwright results are public. Tests must use synthetic data and throw-away credentials only.
 - GitHub can disable scheduled workflows after 60 days without repository activity. Re-enable `security.yml` in the Actions tab.
-- A GitHub outage delays merges. The owner can switch the rule off in the settings.
+- A GitHub outage delays merges. Only the owner may switch the rule off for a repair (`GIT_WORKFLOW.md`).
 
 ## Alternatives
 
