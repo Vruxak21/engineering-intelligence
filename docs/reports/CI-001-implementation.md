@@ -109,5 +109,5 @@ The weekly scan passed in [#22](https://github.com/Vruxak21/engineering-intellig
 - macOS and Linux ARM64 are not covered; `GIT_WORKFLOW.md` lists the changes that need local checks.
 - Some tests still depend on speed (backlog CI1-V-01).
 - GitHub can disable the weekly scan after 60 days without repository activity.
-- The weekly scan builds a new PostgreSQL image. It does not see an older image on the owner's computer (backlog CI1-V-02).
+- The weekly scan builds a new PostgreSQL image. It does not see an older image on the owner's computer; `DEPLOYMENT.md` says when to rebuild that one.
 - When GitHub Actions is down or broken, nothing can be merged; `GIT_WORKFLOW.md` describes the recovery.

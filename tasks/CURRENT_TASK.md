@@ -4,7 +4,8 @@
 
 - **Pull request:** [#17](https://github.com/Vruxak21/engineering-intelligence/pull/17), merge `dfb3fc3`. [Report](../docs/reports/CI-001-implementation.md), ADR 0011.
 - **`main` is protected:** pull request, green `gate` and an up-to-date branch are required, without a bypass. A green `gate` replaces the manual final run and the fresh-clone check, except for the macOS checks in `GIT_WORKFLOW.md`.
-- **Backlog:** CI1-V-01 (tests that depend on speed), CI1-V-02 (local PostgreSQL image rebuilt and verified; the application checks wait for the pending migration `20261227120000_idx_001_symbol_file_key`, which needs owner approval).
+- **Backlog:** CI1-V-01 (tests that depend on speed).
+- **Development database:** new PostgreSQL image, all 10 migrations applied, none pending (28 December 2026, [CI1-V-02](../docs/reports/CI-001-postgres-image.md)). The rollback image, volume and dumps are kept until the owner decides.
 - **Next:** Phase 08 (RET-001) has not started and needs separate planning approval.
 
 ### Previous checkpoint (IDX-001 complete)
@@ -24,7 +25,6 @@
 - **`INDEXER_VERSION` is 3.** There are three migrations: `20261224190000_idx_001_code_index`, `20261225120000_idx_001_review` and `20261227120000_idx_001_symbol_file_key`.
 - **Backlog:** IDX1-V-01 to V-19, IDX1-L-01 to L-06.
 - **Next:** Phase 08 (RET-001) has not started and needs separate planning approval.
-- **Development database:** `pnpm dev:up` applies the IDX-001 migrations. If it was used on this branch before 27 December 2026, only the third one is missing.
 - **Still open (owner):** revoke the live-check token on GitHub if that has not been done. Its local file is gone.
 
 ### Previous checkpoint (ING-003 complete)

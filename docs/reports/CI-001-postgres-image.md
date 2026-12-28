@@ -1,7 +1,7 @@
 # CI1-V-02: rebuild of the local PostgreSQL image
 
 **Date:** 28 December 2026. **Approval:** owner, plan with amendments.
-**Result:** the database part is complete and verified. **CI1-V-02 stays open:** the application checks could not run, because a migration is pending.
+**Result:** complete. The image is rebuilt, the pending migration is applied, and the application works with both. **CI1-V-02 is closed.**
 
 ## Images
 
@@ -30,7 +30,26 @@
 
 **Collation:** provider `libc`, `en_US.utf8`, in all databases. The recorded and the actual version are both empty, before and after. Alpine's C library reports none, so a missing warning proves nothing. The index check and the unchanged C library do. 38 indexes use the default collation and 2 use `C`.
 
-## Open
+## Migration `20261227120000_idx_001_symbol_file_key`
 
-- **Pending migration:** `20261227120000_idx_001_symbol_file_key`. It needs the owner's approval. Until then the application was not started, so API readiness, the repository page and a symbol search are unchecked with the new image.
-- **Kept for rollback** until the owner decides: image tag `rollback-20261228` (`427a896015f9`), volume `ei_postgres_rollback_20261228` (74 MB), and the dump of 28 December 2026 in `.local/backups/`.
+It was pending during the rebuild, so the application checks waited for it. The owner approved it on 28 December 2026.
+
+| Check | Result |
+|---|---|
+| Before | The only pending migration, none failed, all files equal to `main`; no symbol without its file; valid index starting with `file_id`; new dump with a passed restore test |
+| `pnpm db:migrate:deploy`, once | Exit 0; 10 migrations applied, none pending or failed |
+| Key | `code_symbols_file_id_fkey` is validated and cascades on delete; the old key is gone |
+| Rows | All 29 tables unchanged, except one new row in `_prisma_migrations` |
+
+## Application checks
+
+- `pnpm dev:up --detach --skip-migrate`: API, PostgreSQL, pgvector, queue, storage and worker ready. Ollama, which is optional, was available too.
+- The owner confirmed four steps in the browser: unlock, repository page, symbol search, and opening a result in the source view.
+- The API, worker and web logs of that session have no errors. The database log has two, from mistyped column names in my own read-only queries.
+- Deletion was not tried on the owner's data. The automated tests cover it.
+
+## Kept by the owner's decision
+
+The image `rollback-20261228` (`427a896015f9`), the volume `ei_postgres_rollback_20261228` (74 MB) and both dumps of 28 December 2026 stay for now.
+
+**The rollback volume and both dumps are older than the migration.** After restoring one of them, `pnpm db:migrate:deploy` is needed again. The old image alone works with the current volume.
