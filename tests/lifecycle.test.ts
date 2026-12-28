@@ -14,6 +14,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { beforeAll, expect, it, onTestFinished } from "vitest";
+import { pinPackageManager } from "./helpers/pnpm-workspace.ts";
 
 const INFRASTRUCTURE_URLS = [
   "DATABASE_URL",
@@ -122,6 +123,7 @@ it("pnpm worker process group termination remains an intentional wrapper signal"
     "apps/worker/package.json",
   ])
     copyFileSync(resolve(file), join(workspace, file));
+  pinPackageManager(workspace);
   symlinkSync(resolve("apps/worker/src"), join(workspace, "apps/worker/src"));
   // The worker's dev script loads ../../.local/infra.env and ../../.env relative to
   // apps/worker. In this test-owned workspace neither file exists, so the developer's

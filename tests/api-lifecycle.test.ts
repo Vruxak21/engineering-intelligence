@@ -18,6 +18,7 @@ import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
+import { pinPackageManager } from "./helpers/pnpm-workspace.ts";
 
 const INFRASTRUCTURE_URLS = [
   "DATABASE_URL",
@@ -48,6 +49,7 @@ function apiWorkspace() {
     "scripts/api.mjs",
   ])
     copyFileSync(resolve(file), join(workspace, file));
+  const pins = pinPackageManager(workspace);
   cpSync(resolve("apps/api/src"), join(workspace, "apps/api/src"), {
     recursive: true,
   });
@@ -57,6 +59,8 @@ function apiWorkspace() {
   );
   for (const envFile of [".local/infra.env", ".env"])
     expect(existsSync(join(workspace, envFile))).toBe(false);
+  // pnpm would have added to it, had it asked the registry.
+  onTestFinished(() => expect(pins.unchanged()).toBe(true));
   return workspace;
 }
 
@@ -195,7 +199,9 @@ it(
       // T3-14: the restart must still follow within 5 s of the first edit. The edit is
       // repeated (with new content) every second inside that window, because macOS file
       // events are occasionally not delivered for a write made just after the watcher
-      // starts; a watcher that never restarts still fails every repetition.
+      // starts; a watcher that never restarts still fails every repetition. It ends with
+      // the first restart: where the API needs more than a second to start, the next edit
+      // would stop it before it announces itself, and so on until the time is up.
       let edits = 1;
       await writeFile(sourcePath, `${originalSource}\n`);
       retouch = setInterval(() => {
@@ -208,6 +214,7 @@ it(
           5000,
         );
         child.stdout?.on("data", (chunk) => {
+          if (chunk.toString().includes("Restarting")) clearInterval(retouch);
           listeningCount +=
             chunk.toString().split('"event":"listening"').length - 1;
           if (listeningCount >= 2) {

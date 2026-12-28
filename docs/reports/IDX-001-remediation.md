@@ -338,7 +338,7 @@ Run on the final code, in a separate copy with its own frozen install:
 | `pnpm audit`, trivy, gitleaks | No vulnerabilities, no leaks; the 4 known Dockerfile notes |
 
 - My real-stack script counts one more item as failed, the 401 that the browser logs while signed out. That is expected.
-- **Linux:** in a new container, the very first start of `pnpm` in the API start tests twice ran into their 5 s limit, once also in the worker test. Later runs pass, at about 60 ms each. The tests and the scripts they start are the same as on `main`. The cause is not known (backlog IDX1-R-03).
+- **Linux:** in a new container, the very first start of `pnpm` in the API start tests twice ran into their 5 s limit, once also in the worker test. Later runs pass, at about 60 ms each. The tests and the scripts they start are the same as on `main`. The cause was found later: `pnpm` asked the npm registry about its own version (CI-001).
 
 # Part D: publication (27 December 2026)
 

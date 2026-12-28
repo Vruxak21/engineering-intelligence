@@ -105,6 +105,6 @@ PostgreSQL and pgvector run only in Docker (built from `infrastructure/postgres/
 
 ## CI and release status
 
-The GitHub Actions quality workflow is intentionally stored as `.github/workflows/quality.yml.disabled`. Hosted CI remains inactive until free runner eligibility and activation are separately approved.
+GitHub Actions checks every pull request and every change to `main` with the same commands as above. A weekly run looks for new vulnerabilities. See [TESTING.md](docs/technical/TESTING.md#hosted-checks-ci-001) and [ADR 0011](docs/decisions/0011-hosted-checks.md). Nothing is deployed.
 
 The Apache-2.0 license remains pending compatibility review.

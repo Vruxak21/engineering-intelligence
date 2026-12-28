@@ -14,8 +14,11 @@ import { open, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { selectSuites } from "./integration-groups.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+// Read first: a wrong argument must not start a database.
+const suites = selectSuites(process.argv.slice(2));
 const runId = randomUUID();
 const shortRunId = runId.replaceAll("-", "").slice(0, 12);
 const lockContents = `${process.pid}\n${runId}\n`;
@@ -241,13 +244,7 @@ try {
       "run",
       "--config",
       "vitest.integration.config.ts",
-      "tests/infrastructure.test.ts",
-      "tests/ingestion-integration.test.ts",
-      "tests/ingestion-pipeline.test.ts",
-      "tests/ing002-integration.test.ts",
-      "tests/ing002-pipeline.test.ts",
-      "tests/ing003-pipeline.test.ts",
-      "tests/idx001-pipeline.test.ts",
+      ...suites,
     ],
     root,
     isolatedEnv,

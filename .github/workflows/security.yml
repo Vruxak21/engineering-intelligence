@@ -1,0 +1,56 @@
+# CI-001. New vulnerabilities appear without a change here, so this runs weekly. GitHub can
+# disable scheduled workflows after 60 days without repository activity.
+name: Security
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: security-${{ github.run_id }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  scan:
+    name: Dependencies and image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TRIVY_VERSION: 0.77.0
+      TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pnpm
+        run: npm install --global "$(node -p 'require("./package.json").packageManager')"
+      - name: Audit dependencies
+        if: ${{ !cancelled() }}
+        run: pnpm audit
+      - name: Install Trivy
+        id: trivy
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Report configuration notes
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        run: trivy fs --quiet --scanners misconfig --exit-code 0 .
+      - name: Scan the repository
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        run: trivy fs --quiet --scanners vuln,secret --exit-code 1 .
+      # Built here, so that it holds the package versions a new installation would get.
+      - name: Scan the PostgreSQL image
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        run: |
+          docker build --quiet --tag postgres-scan infrastructure/postgres
+          trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --exit-code 1 postgres-scan

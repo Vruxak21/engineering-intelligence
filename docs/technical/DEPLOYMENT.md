@@ -15,7 +15,7 @@ Local web app through Docker Compose (PostgreSQL 17.12 + pgvector 1.0.0 built fr
 - Rebuild and rescan: rebuild `infrastructure/postgres/Dockerfile` whenever base or upstream commits update, and run an unfiltered Trivy scan (`CRITICAL,HIGH,MEDIUM,LOW,UNKNOWN`).
 
 ## Remaining limitations
-- Cross-platform Linux/AMD64 live runtime verification and Windows verification remain pending (local verification covers macOS ARM64 with `linux/arm64` containers).
-- Hosted GitHub Actions CI (`.github/workflows/quality.yml.disabled`) remains inactive.
+- Linux/AMD64 runs in hosted CI (ADR 0011), not as an installed product; Windows verification remain pending (local verification covers macOS ARM64 with `linux/arm64` containers).
+- Hosted CI checks changes only. It does not deploy or publish anything.
 - Container builds are not claimed bit-for-bit reproducible due to `apk upgrade --no-cache` during build; rescanning every built image is mandatory.
 - Full cluster disaster recovery and final container redistribution licensing review remain outside INFRA-001.
