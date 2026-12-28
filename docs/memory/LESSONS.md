@@ -240,3 +240,5 @@ pnpm 12 checks the lockfile against `minimumReleaseAge` and `trustPolicy` before
 - Never edit a migration that any database may have: it is skipped without a word.
 - A limit that shortens something must say so where it is applied, not where the input is measured.
 - Have fixes reviewed by someone who did not write them. The second review found a fault that a fix had added.
+- **zsh changes `$name:r` and `$name:c`** (letters after the colon are modifiers), so `docker tag $id $name:rollback-1` made a tag with a mangled name. Write `"${name}:rollback-1"`, and list the result by name afterwards: checks by image ID did not notice it (CI1-V-02).
+- **Do not rely on `set -e` as a safety stop.** A script went on after a failed precondition. Test each condition and exit explicitly before a step that changes something (CI1-V-02).
